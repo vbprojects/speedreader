@@ -1,6 +1,7 @@
 // Standalone classic script in the opaque-origin story document. No app imports.
 declare const actionJournal: typeof import("./action-journal");
 declare const storageProtocol: typeof import("./storage-protocol");
+declare const storyDebugger: typeof import("./debug-panel");
 declare const storyActions: typeof import("./story-actions");
 declare const storageFrame: typeof import("./storage-frame");
 (() => {
@@ -154,6 +155,7 @@ declare const storageFrame: typeof import("./storage-frame");
       type Action = import("./action-journal").Action;
       let pending: Action | undefined;
       let readerAction = false;
+      let debug: ReturnType<typeof storyDebugger.createDebugPanel> | undefined;
       let lastPassage = "";
       function report(problem: unknown) {
         port.postMessage({ epoch: launch.epoch, type: "journal-error", message: String(problem).slice(0, 512) });
@@ -185,7 +187,7 @@ declare const storageFrame: typeof import("./storage-frame");
       // Trusted events cover direct play in Twine. Reader commands record
       // their own semantic response and may dispatch multiple DOM events.
       function direct(event: Event) {
-        if (readerAction || !event.isTrusted || !passage()) return;
+        if ((debug && event.composedPath().includes(debug.host)) || readerAction || !event.isTrusted || !passage()) return;
         const el = event.composedPath().find(node => node instanceof HTMLElement) as HTMLElement | undefined;
         if (!el) return;
         const target = el.closest<HTMLElement>("button,a,input,textarea,select,[role=button],[role=link],[data-passage]") ?? el;
@@ -209,10 +211,27 @@ declare const storageFrame: typeof import("./storage-frame");
         let current: import("./story-actions").PassageSnapshot | undefined;
         const act = storyActions.installStoryActions(document, snapshot => {
           current = snapshot;
+          debug?.refresh();
           port.postMessage({ epoch: launch.epoch, type: "passage", snapshot });
         });
         port.addEventListener("message", ({ data }) => {
-          if (data?.epoch !== launch.epoch || data.type !== "story-action") return;
+          if (data?.epoch !== launch.epoch) return;
+          if (data.type === "debug-panel") {
+            try {
+              if (!data.open) { debug?.close(); return; }
+              const runtime = (window as Window & { SugarCube?: Parameters<typeof storyDebugger.createDebugPanel>[1] }).SugarCube;
+              if (!runtime?.State.passage) throw new Error("Wait for the game to finish starting.");
+              debug ??= storyDebugger.createDebugPanel(document, runtime, () => current, act, (kind, label, mutate, value) => {
+                begin("twine", kind, label, value);
+                readerAction = true;
+                try { mutate(); finishAction(); }
+                finally { readerAction = false; pending = undefined; }
+              }, () => port.postMessage({ epoch: launch.epoch, type: "debug-closed" }));
+              debug.open();
+            } catch (error) { port.postMessage({ epoch: launch.epoch, type: "debug-closed", error: String(error).slice(0, 512) }); }
+            return;
+          }
+          if (data.type !== "story-action") return;
           const control = current?.controls.find(c => c.id === data.id);
           begin("reader", data.value !== undefined ? "text-input" : data.id === "view-sidebar" ? "sidebar" : "activate",
             control?.label ?? data.id, data.value, data.id);

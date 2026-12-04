@@ -22,6 +22,9 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
   const [sidebarError, setSidebarError] = useState("");
   const cursor = useRef({ turn: -1, index: 0 });
   const command = useRef<(snapshot: PassageSnapshot, response: InteractionResponse) => Promise<void>>(undefined);
+  const [debugOpen, setDebugOpen] = useState(false);
+  const toggleDebug = useRef<(open: boolean) => void>(undefined);
+  const wordstreamVisible = reading && !debugOpen;
   const mount = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState(initialStatus);
   const [leaving, setLeaving] = useState(false);
@@ -46,6 +49,7 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
     let previousPassage: PassageSnapshot | undefined;
     let requestId = 0;
     let reply: ((ok: boolean) => void) | undefined;
+    setDebugOpen(false);
     setPassage(undefined); setSidebarError(""); setJournalError("");
     cursor.current = { turn: -1, index: 0 };
     let currentStatus = initialStatus;
@@ -102,9 +106,14 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
             if (!active || thisPort !== port) return;
             reply?.(false); previousPassage = undefined; setPassage(undefined); cursor.current = { turn: -1, index: 0 };
             saved = latest; writer.dispose(); session.current = undefined; port = undefined;
-            setConnected(false); if (frame) { frame.inert = false; startTimeout(); frame.src = url; }
+            setDebugOpen(false); setConnected(false); if (frame) { frame.inert = false; startTimeout(); frame.src = url; }
           },
         });
+        toggleDebug.current = open => {
+          if (currentStatus.blocked || port !== thisPort) return;
+          setDebugOpen(open);
+          thisPort.postMessage({ epoch, type: "debug-panel", open });
+        };
         command.current = (snapshot, response) => new Promise<void>((resolve, reject) => {
           if (reply || currentStatus.blocked || port !== thisPort) { reject(new Error("Story is busy.")); return; }
           const timer = setTimeout(() => reply?.(false), 3000);
@@ -121,6 +130,11 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
           if (!active || thisPort !== port) return;
           if (event.ports.length) { writer.dispose(); changed({ saving: false, retryable: false, blocked: true, error: "Unexpected port in story message." }); return; }
           const data = event.data;
+          if (data?.epoch === epoch && data.type === "debug-closed") {
+            setDebugOpen(false);
+            if (typeof data.error === "string") setSidebarError(data.error.slice(0, 512));
+            return;
+          }
           if (data?.epoch === epoch && data.type === "journal-error") {
             setJournalError(String(data.message).slice(0, 512)); return;
           }
@@ -180,8 +194,9 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
   }
   return <main style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
     <header><button onClick={() => back.current()}>← Library</button>{" "}
-      {connected && <button onClick={() => setReading(value => !value)}>{reading ? "Open Twine" : "Read as wordstream"}</button>}{" "}
-      {connected && reading && passage?.sidebar && <button type="button" disabled={status.blocked || leaving}
+      {connected && <button aria-pressed={debugOpen} disabled={status.blocked || leaving} onClick={() => toggleDebug.current?.(!debugOpen)}>Story debugger</button>}{" "}
+      {connected && !debugOpen && <button onClick={() => setReading(value => !value)}>{reading ? "Open Twine" : "Read as wordstream"}</button>}{" "}
+      {connected && wordstreamVisible && passage?.sidebar && <button type="button" disabled={status.blocked || leaving}
         aria-pressed={passage.sidebar === "open"} onClick={async () => {
           try {
             await command.current?.(passage, { schemaVersion: 1, kind: "continue", interactionId: "view-sidebar" });
@@ -209,9 +224,9 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
       getLive={connected ? () => session.current?.exportLive() ?? Promise.reject(new Error("The session has closed.")) : undefined}
       getBudget={() => library.getPublishedStorageUsage()} replaceStored={replaceStored}
       onImported={() => setGeneration(value => value + 1)} />}
-    <div ref={mount} aria-hidden={reading || undefined} inert={reading}
-      style={reading ? { position: "fixed", left: "-110vw", width: "100vw", height: "90vh" } : { flex: 1, minHeight: 0 }} />
-    {reading && connected && !status.blocked && <div style={{ flex: 1, minHeight: 0 }}>
+    <div ref={mount} aria-hidden={wordstreamVisible || undefined} inert={wordstreamVisible}
+      style={wordstreamVisible ? { position: "fixed", left: "-110vw", width: "100vw", height: "90vh" } : { flex: 1, minHeight: 0 }} />
+    {wordstreamVisible && connected && !status.blocked && <div style={{ flex: 1, minHeight: 0 }}>
       {passage ? <StoryWordStream key={passage.turn + ":" + passage.revision} passage={passage} settings={settings}
         viewMode={viewMode} setViewMode={setViewMode}
         initialIndex={cursor.current.turn === passage.turn ? cursor.current.index : 0}

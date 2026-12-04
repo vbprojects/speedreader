@@ -1,0 +1,154 @@
+// Bundled into the isolated story frame. Debugging never sends game objects,
+// passage source or executable expressions to the application.
+import type { PassageSnapshot } from "./story-actions";
+
+interface Passage { name?: string; title?: string; text: string }
+interface Runtime {
+  State: { variables: Record<string, unknown>; temporary: Record<string, unknown>; passage: string };
+  Story: { filter?(predicate: () => boolean): Passage[]; lookupWith(predicate: () => boolean): Passage[] };
+  Engine: { play(title: string): void };
+}
+
+function jsonData(value: unknown, ancestors = new Set<object>()): boolean {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value !== "object" || ancestors.has(value)) return false;
+  const array = Array.isArray(value);
+  const proto = Object.getPrototypeOf(value);
+  if (!array && proto !== Object.prototype && proto !== null) return false;
+  ancestors.add(value);
+  const keys = Reflect.ownKeys(value).filter(key => !array || key !== "length");
+  const valid = (!array || keys.length === value.length) && keys.every((key, index) => {
+    const d = Object.getOwnPropertyDescriptor(value, key)!;
+    return typeof key === "string" && (!array || key === String(index)) && d.enumerable && "value" in d && jsonData(d.value, ancestors);
+  });
+  ancestors.delete(value);
+  return valid;
+}
+
+export function inspectVariable(value: unknown) {
+  if (jsonData(value)) return { editable: true, text: JSON.stringify(value) };
+  return { editable: false, text: Object.prototype.toString.call(value) };
+}
+
+export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => PassageSnapshot | undefined,
+  choose: (revision: number, id: string) => boolean,
+  record: (kind: string, label: string, action: () => void, value?: string) => void, closed: () => void) {
+  const host = doc.createElement("div");
+  const root = host.attachShadow({ mode: "open" });
+  root.innerHTML = `<style>
+    dialog{width:min(52rem,90vw);max-height:85vh;overflow:auto;box-sizing:border-box;padding:1.2rem;border:1px solid GrayText;
+      border-radius:.6rem;background:Canvas;color:CanvasText;font:16px/1.4 system-ui;color-scheme:light dark}
+    dialog::backdrop{background:#0009} header{display:flex;align-items:center;justify-content:space-between}
+    h2,h3{margin:.4rem 0} label{display:block;margin:.5rem 0} input,select,textarea{display:block;width:100%;box-sizing:border-box}
+    textarea,pre{font: .9rem/1.4 monospace} pre{white-space:pre-wrap;max-height:12rem;overflow:auto}
+    button,input,select,textarea{font-size:1rem} button{cursor:pointer;padding:.3rem .65rem}
+    section{margin:1rem 0} #outcomes{display:flex;flex-wrap:wrap;gap:.4rem} output{display:block}
+  </style><dialog aria-labelledby="heading"><header><h2 id="heading">Story debugger</h2><button id="close">Close</button></header>
+  <section><h3>Variables</h3><label>Search names or values<input type="search" id="query"></label>
+  <label>Story and temporary variables<select id="variables"></select></label>
+  <label>Value (JSON)<textarea id="value" rows="3"></textarea></label><button id="apply">Apply value</button></section>
+  <section><h3>Passages</h3><label>Search titles or passage text<input type="search" id="search"></label>
+  <label>Matching passages<select id="passages"></select></label>
+  <details><summary>Passage source</summary><pre></pre></details><button id="enter">Enter selected passage</button></section>
+  <section><h3 id="current"></h3><div id="outcomes"></div></section><output role="status"></output></dialog>`;
+  doc.body.append(host);
+  const element = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
+  const dialog = element<HTMLDialogElement>("dialog");
+  const variables = element<HTMLSelectElement>("#variables"), editor = element<HTMLTextAreaElement>("#value");
+  const passages = element<HTMLSelectElement>("#passages"), status = element("output");
+  let original = "", editedTurn = -1;
+  let catalog: { name: string; text: string }[] = [];
+  const bag = (name: string) => name.startsWith("$") ? game.State.variables : game.State.temporary;
+  function option(select: HTMLSelectElement, value: string, text: string) {
+    const item = doc.createElement("option");
+    item.value = value; item.textContent = text; select.append(item);
+  }
+  function editSelection() {
+    const name = variables.value;
+    const result = name ? inspectVariable(bag(name)[name.slice(1)]) : { text: "", editable: false };
+    editor.value = original = result.text;
+    editedTurn = snapshot()?.turn ?? -1;
+    editor.readOnly = !result.editable;
+    element<HTMLButtonElement>("#apply").disabled = !result.editable;
+  }
+  function listVariables() {
+    const keep = variables.value;
+    const query = element<HTMLInputElement>("#query").value.trim().toLowerCase();
+    variables.replaceChildren();
+    for (const [prefix, values] of [["$", game.State.variables], ["_", game.State.temporary]] as const) {
+      for (const key of Object.keys(values ?? {}).sort()) {
+        const name = prefix + key, { editable, text } = inspectVariable(values[key]);
+        if ((name + " " + text).toLowerCase().includes(query))
+          option(variables, name, name + " = " + text.slice(0, 120) + (editable ? "" : " (read only)"));
+      }
+    }
+    if (Array.from(variables.options).some(o => o.value === keep)) variables.value = keep;
+    editSelection();
+  }
+  function preview() {
+    element("pre").textContent = catalog.find(p => p.name === passages.value)?.text ?? "";
+    element<HTMLButtonElement>("#enter").disabled = !passages.value;
+  }
+  function search() {
+    const query = element<HTMLInputElement>("#search").value.trim().toLowerCase();
+    const keep = passages.value || game.State.passage;
+    passages.replaceChildren();
+    for (const p of catalog) if (p.name.toLowerCase().includes(query) || p.text.toLowerCase().includes(query)) option(passages, p.name, p.name);
+    if (Array.from(passages.options).some(o => o.value === keep)) passages.value = keep;
+    preview();
+  }
+  function attempt(action: () => void) {
+    try { status.textContent = ""; action(); }
+    catch (error) { status.textContent = error instanceof Error ? error.message : String(error); }
+  }
+  function refresh() {
+    if (!dialog.open) return;
+    element("#current").textContent = "Outcomes in " + game.State.passage;
+    const list = element("#outcomes"), page = snapshot();
+    list.replaceChildren();
+    for (const c of page?.controls ?? []) {
+      if (c.value !== undefined || c.openTwine || page?.sidebar === "open") continue;
+      const button = doc.createElement("button");
+      button.textContent = c.label;
+      button.onclick = () => attempt(() => {
+        record("debug-outcome", c.label, () => {
+          if (!choose(page!.revision, c.id)) throw new Error("This outcome has changed. Choose a current outcome.");
+        });
+        listVariables(); refresh();
+      });
+      list.append(button);
+    }
+    if (!list.childElementCount) list.textContent = "No selectable outcomes in the current view.";
+  }
+  element("#apply").onclick = () => attempt(() => {
+    const name = variables.value, key = name.slice(1), values = bag(name);
+    if (!name || !Object.prototype.hasOwnProperty.call(values, key) || editedTurn !== (snapshot()?.turn ?? -1) || inspectVariable(values[key]).text !== original) {
+      listVariables(); throw new Error("The story changed. Review the current value and try again.");
+    }
+    const next: unknown = JSON.parse(editor.value);
+    if (!jsonData(next)) throw new Error("Enter a finite JSON value.");
+    record("debug-variable", name, () => { values[key] = next; }, editor.value);
+    listVariables(); status.textContent = "Updated " + name + ".";
+  });
+  element("#enter").onclick = () => attempt(() => {
+    const name = passages.value;
+    if (!name) return;
+    record("debug-passage", name, () => game.Engine.play(name));
+    listVariables(); refresh();
+  });
+  element("#query").oninput = listVariables;
+  variables.onchange = editSelection;
+  element("#search").oninput = search;
+  passages.onchange = preview;
+  element("#close").onclick = () => dialog.close();
+  dialog.onclose = closed;
+  for (const type of ["keydown", "keyup", "click", "change"]) root.addEventListener(type, event => event.stopPropagation());
+  return { host, refresh, close: () => dialog.close(), open() {
+    catalog = (game.Story.filter?.(() => true) ?? game.Story.lookupWith(() => true))
+      .map(p => ({ name: (p.name ?? p.title)!, text: p.text })).sort((a,b) => a.name.localeCompare(b.name));
+    dialog.showModal();
+    status.textContent = "";
+    listVariables(); search(); refresh(); element("#query").focus();
+  } };
+}

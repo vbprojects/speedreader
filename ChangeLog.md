@@ -4,6 +4,13 @@ A running log of setup, findings, and decisions for the speedreader project.
 
 ---
 
+## 2026-12-03 — SugarCube story debugger
+
+- Added **Story debugger** to the Twine player and wordstream view. Search story and temporary variables by name or value, edit JSON values, and inspect complex runtime objects as read-only types.
+- Search passage titles and source text, enter a passage, and choose among the outcomes rendered by the live game. Debug edits, jumps, and choices appear in the action journal.
+
+---
+
 ## 2026-12-03 — SugarCube wordstreams and portable saves
 
 - Added **Read as wordstream** for published SugarCube games. Rendered passages become reader text, choices, and input actions. Players can open the story sidebar or switch to the original Twine interface in the same session.
