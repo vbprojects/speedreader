@@ -586,7 +586,7 @@ export default function ReaderApp() {
   // ---- Render ----
   if (openStream && openBookId && readerSettings) {
     const engine = engineForFormat(activeSourceFormat);
-    if (engine) return <StoryReader engine={engine} title={activeBook?.title ?? engine} settings={readerSettings} key={openBookId} bookId={openBookId} library={library} theme={readerSettings.theme} onBack={handleBack} />;
+    if (engine) return <StoryReader engine={engine} title={activeBook?.title ?? engine} settings={readerSettings} onSettingsChange={handleSettingsChange} onSettingsReset={handleSettingsReset} key={openBookId} bookId={openBookId} library={library} theme={readerSettings.theme} onBack={handleBack} />;
     return (
       <ReaderScreen
         key={openBookId}

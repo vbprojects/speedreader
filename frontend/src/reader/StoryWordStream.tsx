@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import type { StoryPlayback } from "./StoryReader";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SpeedReader } from "../display";
 import { InlineInteraction, type InteractionResponse, type ReaderInteraction } from "../interactions";
 import { textToStream } from "../ingestion/text";
@@ -18,17 +19,18 @@ export function passageFlow(passage: PassageSnapshot) {
   return { stream, actions };
 }
 
-export function StoryWordStream({ passage, settings, submit, initialIndex, position, viewMode, setViewMode }: {
-  passage: PassageSnapshot; settings: GlobalSettings; submit: (response: InteractionResponse) => Promise<void>;
+export function StoryWordStream({ passage, settings, submit, initialIndex, position, viewMode, setViewMode, playback }: {
+  playback: StoryPlayback; passage: PassageSnapshot; settings: GlobalSettings; submit: (response: InteractionResponse) => Promise<void>;
   initialIndex: number; position: (index: number) => void;
   viewMode: GlobalSettings["viewMode"]; setViewMode: (view: GlobalSettings["viewMode"]) => void;
 }) {
+  useEffect(() => playback.onClose, [playback.onClose]);
   const pacing = useMemo(() => createPacingEngine(settings), [settings]);
   const { stream, actions } = useMemo(() => passageFlow(passage), [passage]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  if (stream) return <SpeedReader stream={stream} pacing={pacing} config={{ wpm: settings.wpm }}
+  if (stream) return <SpeedReader audio={playback.audio} pauseRequest={playback.pauseRequest} onRunningChange={playback.onRunningChange} stream={stream} pacing={pacing} config={{ wpm: settings.wpm }}
     theme={settings.theme} fontSize={settings.fontSize} fontFamily={settings.fontFamily} showNav={false}
     initialViewMode={viewMode} onViewModeChange={setViewMode} initialIndex={Math.min(initialIndex, stream.words.length - 1)}
     onPositionChange={position} onInteractionSubmit={submit} />;

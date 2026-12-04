@@ -155,7 +155,7 @@ export function checkpoint(sourceHash: string, turn: Turn, events: StoryEvent[],
 }
 
 export function restore(story: Story, sourceHash: string, saved?: Record<string, unknown>) {
-  if (!saved) return { turn: start(story), events: [] as StoryEvent[], revision: null };
+  if (!saved || Object.keys(saved).length === 0) return { turn: start(story), events: [] as StoryEvent[], revision: null };
   const { passage, variables, events, revision } = saved;
   if (saved.schemaVersion !== 1 || saved.sourceHash !== sourceHash || typeof passage !== "string"
     || !variables || typeof variables !== "object" || Array.isArray(variables) || !Array.isArray(events)

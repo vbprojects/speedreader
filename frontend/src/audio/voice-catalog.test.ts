@@ -27,12 +27,13 @@ test("catalog pins distinct real voice variants and integrity metadata", () => {
 
 test("Kitten voices and precisions are explicitly allowed and use pinned assets", async () => {
   const { KITTEN_VOICES, kittenVoice, voiceLabel } = await import("./voice-catalog");
-  assert.equal(KITTEN_VOICES.length, 16);
-  assert.equal(new Set(KITTEN_VOICES.map(voice => voice.id)).size, 16);
+  assert.deepEqual(["kitten", "kitten2_nano", "kitten2_pico"].map(family =>
+    KITTEN_VOICES.filter(v => v.family.id === family).length), [16, 30, 12]);
+  assert.equal(new Set(KITTEN_VOICES.map(voice => voice.id)).size, KITTEN_VOICES.length);
   for (const voice of KITTEN_VOICES) {
     assert.deepEqual(audioSettingsPatch({ readAloudVoice: voice.id }), { readAloudVoice: voice.id });
     assert.match(voiceLabel(voice.id), new RegExp(`KittenTTS.*${voice.name}.*${voice.variant.label}`));
-    for (const asset of [voice.variant.model, voice.variant.voice]) {
+    for (const asset of [voice.variant.weights ?? voice.variant.model, voice.variant.voice]) {
       assert.match(asset.sha256, /^[a-f0-9]{64}$/);
       assert.match(asset.url, /\/resolve\/[a-f0-9]{40}\//);
       assert.ok(asset.bytes > 0);
@@ -41,4 +42,21 @@ test("Kitten voices and precisions are explicitly allowed and use pinned assets"
   assert.equal(kittenVoice("kitten_nano_int8_hugo")?.speedPrior, .9);
   assert.deepEqual(audioSettingsPatch({ readAloudVoice: "kitten_nano_int8_unknown" }), {});
   assert.deepEqual(audioSettingsPatch({ readAloudVoice: "kitten_nano_unknown_bella" }), {});
+});
+
+
+test("Kitten 2 FP32 graph matches the downloadable graph manifest for each family", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const { kittenVoice, requiresCpu } = await import("./voice-catalog");
+  for (const family of ["nano", "pico"]) {
+    const id = `kitten2_${family}_fp32_eleanor`;
+    const fp32 = kittenVoice(id)!.variant;
+    const graph = await readFile(new URL(fp32.model.url));
+    assert.equal(graph.length, fp32.model.bytes);
+    assert.equal(createHash("sha256").update(graph).digest("hex"), fp32.model.sha256);
+    assert.match(fp32.weights!.url, /_en\.safetensors$/);
+    assert.equal(requiresCpu(id), false);
+    assert.equal(requiresCpu(`kitten2_${family}_int4_eleanor`), true);
+  }
 });

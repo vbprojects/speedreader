@@ -1,0 +1,102 @@
+[
+  {
+    "id": "kitten2_nano",
+    "label": "KittenTTS 2 Nano",
+    "modelCard": "https://huggingface.co/KittenML/kitten-tts-2-nano/blob/0843ae614780b04e4260c91b601e374c4b81250d/README.md",
+    "voice": {
+      "url": "https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/voices_en.npz",
+      "bytes": 5224846,
+      "sha256": "8dd673489b0130f23dd32d8c8b7cd49cf454cad029eaa6f0cd8c0f386c374e3e"
+    },
+    "voices": [
+      "Eleanor",
+      "Martha",
+      "Serena",
+      "Iris",
+      "Grace",
+      "Edith",
+      "Otis",
+      "Vincent",
+      "Max",
+      "Danny"
+    ],
+    "variants": [
+      {
+        "id": "int8",
+        "label": "INT8",
+        "model": {
+          "url": "https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/kitten_tts_2_nano_en.onnx",
+          "bytes": 17364795,
+          "sha256": "3a63a18b3f5cb1dbd99d7f53cb60fdb995e23a21e98d21f9f32d378668dab98e"
+        },
+        "phaseCastOffset": 441390
+      },
+      {
+        "id": "int4",
+        "label": "INT4",
+        "model": {
+          "url": "https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/kitten_tts_2_nano_en_int4.onnx",
+          "bytes": 8832023,
+          "sha256": "f6a5c905c0cdc079c224dd569e934dd7aa1a3fd10b045624b34d3128779c21c2"
+        },
+        "phaseCastOffset": 122977
+      }
+    ],
+    "fp32Graph": {
+      "bytes": 685013,
+      "sha256": "f4f8a13980da64675a95fba8e0cf68f3f768c3469d2573fe9cee2233d894336e"
+    },
+    "fp32Weights": {
+      "url": "https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/kitten_tts_2_nano_en.safetensors",
+      "bytes": 67859256,
+      "sha256": "fbc62944a26767ac019fddd5cd1eda54005c6c5c1ab6e6cd7ece61b567d8c0a7"
+    }
+  },
+  {
+    "id": "kitten2_pico",
+    "label": "KittenTTS 2 Pico",
+    "modelCard": "https://huggingface.co/KittenML/kitten-tts-2-pico/blob/a5632deac7d92f6178db814d933eba746a97f2dc/README.md",
+    "voice": {
+      "url": "https://huggingface.co/KittenML/kitten-tts-2-pico/resolve/a5632deac7d92f6178db814d933eba746a97f2dc/voices_en.npz",
+      "bytes": 2089952,
+      "sha256": "48496124eef320b70ccf741d871e401889597d5e14e15e6b2116bdc6100f1a0c"
+    },
+    "voices": [
+      "Eleanor",
+      "Edith",
+      "Otis",
+      "Frank"
+    ],
+    "variants": [
+      {
+        "id": "int8",
+        "label": "INT8",
+        "model": {
+          "url": "https://huggingface.co/KittenML/kitten-tts-2-pico/resolve/a5632deac7d92f6178db814d933eba746a97f2dc/kitten_tts_2_pico_en.onnx",
+          "bytes": 7953526,
+          "sha256": "1968e082b71154a1e0e64ebea01d659b75683729b23869d021e183364dcd338a"
+        },
+        "phaseCastOffset": 432379
+      },
+      {
+        "id": "int4",
+        "label": "INT4",
+        "model": {
+          "url": "https://huggingface.co/KittenML/kitten-tts-2-pico/resolve/a5632deac7d92f6178db814d933eba746a97f2dc/kitten_tts_2_pico_en_int4.onnx",
+          "bytes": 3969655,
+          "sha256": "9751511ba5d5311dd8557967af92bf437f57dfe490bf8a2c135d8f85359b4f58"
+        },
+        "phaseCastOffset": 117248
+      }
+    ],
+    "fp32Graph": {
+      "bytes": 668716,
+      "sha256": "191013af8463282491a8d7618b4646cb85932b121e82ab7536b2e5117e2a619a"
+    },
+    "fp32Weights": {
+      "url": "https://huggingface.co/KittenML/kitten-tts-2-pico/resolve/a5632deac7d92f6178db814d933eba746a97f2dc/kitten_tts_2_pico_en.safetensors",
+      "bytes": 29000600,
+      "sha256": "b3bf0e1381ad0642fc294ccdd8de13009452695571b648b3d30d265a6bcfd5d5"
+    }
+  }
+]

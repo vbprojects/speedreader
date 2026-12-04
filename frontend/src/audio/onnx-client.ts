@@ -1,4 +1,4 @@
-import type { OnnxCommand, OnnxReply } from "./onnx-protocol";
+import type { ModelKind, OnnxCommand, OnnxReply } from "./onnx-protocol";
 import type { SynthesisRequest } from "./protocol";
 export class OnnxClient {
   private worker = new Worker(new URL("./kokoro.worker.ts", import.meta.url), { type: "module" });
@@ -22,8 +22,8 @@ export class OnnxClient {
       try { this.worker.postMessage(command, transfer); } catch (error) { this.pending = null; reject(error); }
     });
   }
-  initialize(model: ArrayBuffer, voice: ArrayBuffer, wasmUrl: string, provider: "wasm" | "webgpu", kind: "kokoro" | "piper" | "kitten" = "kokoro") {
-    return this.request({ type: "initialize", id: ++this.sequence, model, voice, wasmUrl, provider, kind }, [model, voice]);
+  initialize(model: ArrayBuffer, voice: ArrayBuffer, wasmUrl: string, provider: "wasm" | "webgpu", kind: ModelKind = "kokoro", weights?: ArrayBuffer) {
+    return this.request({ type: "initialize", id: ++this.sequence, model, voice, wasmUrl, provider, kind, weights }, weights ? [model, voice, weights] : [model, voice]);
   }
   async synthesize(request: SynthesisRequest) {
     const reply = await this.request({ type: "synthesize", id: ++this.sequence, request });

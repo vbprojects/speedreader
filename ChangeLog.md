@@ -4,6 +4,14 @@ A running log of setup, findings, and decisions for the speedreader project.
 
 ---
 
+## 2026-12-04 — Twine narration and offline voice choices
+
+- Open **Settings** from Twine to choose and install a voice for that story. Use **Read passage aloud** in native actions or **Play** in the wordstream.
+- KittenTTS 2 Nano and Pico offer English voices with INT4, INT8 and FP32 weights. Select FP32 to use the WebGPU speech backend.
+- Piper groups voices by quality and shows each model’s size before installation.
+
+---
+
 ## 2026-12-04 — Published Twine formats and passage actions
 
 - Added Harlowe, Chapbook, Snowman, Sugarcane, and Jonah to HTML, folder, and ZIP imports.

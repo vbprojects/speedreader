@@ -49,9 +49,9 @@ with sync_playwright() as p:
  page.get_by_role('button',name='Repair voice',exact=True).wait_for()
  page.get_by_label('Piper quality',exact=True).select_option('medium')
  page.get_by_role('button',name='Repair voice',exact=True).wait_for()
- page.get_by_label('Piper voice',exact=True).select_option('amy')
+ page.get_by_role('radio',name='amy',exact=False).check()
  page.get_by_role('button',name='Install voice',exact=True).wait_for()
  assert page.get_by_label('Piper quality',exact=True).input_value()=='medium'
- assert page.get_by_label('Piper quality',exact=True).locator('option[value=x_low]').get_attribute('disabled') is not None
+ assert page.get_by_label('Piper quality',exact=True).locator('option[value=x_low]').count()==0
  print('PASS: Low/Medium/High native+compressed CPU synthesis; voice/quality dropdowns; real install probe; pack isolation')
  b.close()

@@ -1,6 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { NativePassageAudio } from "./NativePassageAudio";
+import type { SpeedReaderProps } from "../display/SpeedReader";
+import { protectReaderSession } from "../pwa-update";
+import { SettingsModal } from "../settings/SettingsModal";
+import { useReaderSpeech } from "../audio/use-reader-speech";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { LibraryStore } from "../library/store";
-import type { GlobalSettings, Theme } from "../settings/types";
+import type { GlobalSettings, ReaderSettings, Theme } from "../settings/types";
 import { PublishedStory } from "./PublishedStory";
 import { TextInputInteraction } from "../interactions/TextInputInteraction";
 import { ContinueInteraction } from "../interactions/ContinueInteraction";
@@ -11,14 +16,51 @@ import { storyTheme } from "./story-theme";
 
 type Session = ReturnType<typeof restore> & { story: Story; hash: string; title: string }
 
-interface StoryReaderProps { engine: TwineEngine; title: string; settings: GlobalSettings; library: LibraryStore; bookId: string; theme: Theme; onBack: () => void }
+export interface StoryReaderProps {
+  engine: TwineEngine;
+  title: string;
+  settings: GlobalSettings;
+  library: LibraryStore;
+  bookId: string;
+  theme: Theme;
+  onBack(): void;
+  onSettingsChange(patch: ReaderSettings): void;
+  onSettingsReset(): void;
+}
+export interface StoryPlayback {
+  audio: NonNullable<SpeedReaderProps["audio"]>;
+  pauseRequest: number;
+  onRunningChange(running: boolean): void;
+  onClose(): void;
+}
+interface StoryTools {
+  settingsButton: React.ReactNode;
+  speechStatus: React.ReactNode;
+  playback: StoryPlayback;
+}
+export type StorySessionProps = StoryReaderProps & StoryTools;
 
 export function StoryReader(props: StoryReaderProps) {
   const [mode, setMode] = useState<"published" | "actions" | "native">();
-  if (mode === "published" || mode === "actions") return <PublishedStory {...props} actions={mode === "actions"} />;
-  if (mode === "native") return <NativeStory {...props} />;
+  useEffect(() => protectReaderSession(), []);
+  const [open, setOpen] = useState(false);
+  const [running, setRunning] = useState(false);
+  const speech = useReaderSpeech(props.title, props.settings, props.onSettingsChange, running);
+  const { resetStatus } = speech;
+  const closePlayback = useCallback(() => { setRunning(false); resetStatus(); }, [resetStatus]);
+  const playback: StoryPlayback = { audio: speech.audio, pauseRequest: speech.pauseRequest, onRunningChange: setRunning, onClose: closePlayback };
+  const settingsButton = <button onClick={() => { speech.pause(); setOpen(true); }}>Settings</button>;
+  const modal = <SettingsModal open={open} onClose={() => setOpen(false)} theme={props.theme} settings={props.settings}
+    isReader onChange={props.onSettingsChange} onReset={props.onSettingsReset} audioActive={props.settings.readAloudEnabled} audioSettings={speech.panel} />;
+  const status = props.settings.readAloudEnabled && <span role={speech.status.error ? "alert" : "status"}>
+    {speech.status.error ?? `Read aloud · ${speech.status.state}`}
+  </span>;
+  const tools = { settingsButton, playback, speechStatus: status };
+  if (mode === "published" || mode === "actions") return <><PublishedStory {...props} {...tools} actions={mode === "actions"} />{modal}</>;
+  if (mode === "native") return <><NativeStory {...props} {...tools} />{modal}</>;
   return <main className="story-screen story-launch" style={storyTheme(props.theme)}>
-    <nav className="story-tools"><button onClick={props.onBack}>Library</button></nav>
+    <nav className="story-tools story-buttons"><button onClick={props.onBack}>Library</button>{settingsButton}</nav>
+    {modal}
     <article className="story-card story-tools story-glass">
       <span className="story-engine">{props.engine}</span>
       <h1>{props.title}</h1>
@@ -35,7 +77,7 @@ export function StoryReader(props: StoryReaderProps) {
   </main>;
 }
 
-function NativeStory({ library, bookId, theme, onBack }: StoryReaderProps) {
+function NativeStory({ library, bookId, theme, onBack, settings, settingsButton, speechStatus, playback }: StorySessionProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,6 +122,7 @@ function NativeStory({ library, bookId, theme, onBack }: StoryReaderProps) {
     <div className="story-card story-glass story-tools">
       <nav className="story-buttons">
         <button onClick={onBack} disabled={busy}>Library</button>
+        {settingsButton}
         <button disabled={busy || !sourceInfo} onClick={async () => {
           if (!sourceInfo || lock.current || !window.confirm("Restart this story and clear its saved progress?")) return;
           lock.current = true;
@@ -98,7 +141,11 @@ function NativeStory({ library, bookId, theme, onBack }: StoryReaderProps) {
       {error && <p role="alert">{error}</p>}
       {session ? <>
         <h1>{session.title}</h1><h2>{session.turn.passage}</h2>
-        <article style={{ whiteSpace: "pre-wrap" }}>{session.turn.parts.map((part, i) => typeof part === "string" ? part :
+        {settings.readAloudEnabled && <div className="story-buttons">
+          {!busy && <NativePassageAudio key={session.revision ?? "initial"} turn={session.turn} playback={playback} />}
+          {speechStatus}
+        </div>}
+        <article style={{ whiteSpace: "pre-wrap", fontFamily: settings.fontFamily, fontSize: settings.fontSize }}>{session.turn.parts.map((part, i) => typeof part === "string" ? part :
           part.kind === "text-input"
             ? <TextInputInteraction key={session.turn.passage + ":" + i} inline theme={theme} interaction={part} busy={busy} onSubmit={response => act(part.id, response.value)} />
             : <ContinueInteraction key={session.turn.passage + ":" + i} inline theme={theme} interaction={part} busy={busy} onSubmit={() => act(part.id)} />

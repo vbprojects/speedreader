@@ -20,3 +20,12 @@ applies this revision's basic tokenizer, boundary tokens and per-voice speed
 priors. Unknown speech symbols keep the existing unsupported-phoneme fallback;
 source words and their ownership are retained. Native token durations remain
 model outputs; the upstream waveform suffix trim is not applied.
+
+The KittenTTS 2 Nano and Pico FP32 graphs are derived from KittenML’s Apache-2.0
+English ONNX exports. They reference the original FP32 safetensors as external
+data. The voice installer verifies and caches both assets. The source revisions,
+checksums and model cards are in [the catalog](../kitten2-catalog.json).
+Regenerate either graph with [the converter](../../../scripts/kitten2-fp32.py)
+using the catalog’s English INT8 graph for topology and the matching FP32
+checkpoint for parameter offsets. ORT Web uses a float32 phase accumulator in
+the vocoder. The upstream graphs use float64 for this intermediate sum.

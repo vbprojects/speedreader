@@ -13,9 +13,8 @@ import type { InteractionRecord, InteractionResponse } from "../interactions/typ
 import type { ReaderEngineEvent } from "../engine-events/types";
 import { createPacingEngine } from "../pacing";
 import { protectReaderSession } from "../pwa-update";
-import { AudioPanel } from "../audio/AudioPanel";
-import { audioPreviewEnabled, useAudioEngine } from "../audio/use-audio-engine";
-import type { AudioState, AudioMeasurements } from "../audio/audio-transport";
+import { useReaderSpeech } from "../audio/use-reader-speech";
+import { audioPreviewEnabled } from "../audio/use-audio-engine";
 import { SpeedReader } from "../display";
 import { SettingsModal, themeTokens } from "../settings";
 import type { GlobalSettings, ReaderSettings } from "../settings";
@@ -58,17 +57,12 @@ export function ReaderScreen({ presenterSelection = STANDARD, onPresenterSelecti
   const presented = usePresenters(stream, sourceFormat ?? "", presenterSelection);
   const layoutChoices = presenters.compatible(sourceCapabilities(sourceFormat ?? "")).filter(item => item.role === "layout");
   useEffect(() => protectReaderSession(), []);
-  const audioEngine = useAudioEngine(settings.readAloudVoice);
-  useEffect(() => { if (!settings.readAloudEnabled) audioEngine.release(); }, [settings.readAloudEnabled, audioEngine.release]);
   const audioPreview = audioPreviewEnabled();
-  const [pauseRequest, setPauseRequest] = useState(0);
-  const [observedWpm, setObservedWpm] = useState<number | null>(null);
-  const [audioMeasurements, setAudioMeasurements] = useState<AudioMeasurements>();
-  const [audioStatus, setAudioStatus] = useState<{ state: AudioState; error?: string }>({ state: "paused" });
-  const handleAudioStatus = useCallback((state: AudioState, error?: string) => setAudioStatus({ state, error }), []);
   const [showSettings, setShowSettings] = useState(false);
   const [navCollapsed, setNavCollapsed] = useState(true);
   const [running, setRunning] = useState(false);
+  const speech = useReaderSpeech(title, settings, onSettingsChange, running);
+  const { status: audioStatus, observedWpm } = speech;
   const t = themeTokens(settings.theme);
   const wasRunning = useRef(false);
   const handleRunning = useCallback((next: boolean) => {
@@ -134,13 +128,13 @@ export function ReaderScreen({ presenterSelection = STANDARD, onPresenterSelecti
       </div>}
       {presented.error && <div role="alert" style={{ background: t.panel, color: t.fg, padding: 12 }}>
         Reading experience unavailable: {presented.error}. Showing Standard.
-        <button onClick={() => { setPauseRequest(value => value + 1); onPresenterSelection?.(STANDARD); }}>Use Standard</button>
+        <button onClick={() => { speech.pause(); onPresenterSelection?.(STANDARD); }}>Use Standard</button>
       </div>}
       <SettingsModal
         readingExperience={onPresenterSelection && layoutChoices.length > 0 && <label style={{ display: "block", padding: "12px 0" }}>
           Reading experience{" "}
           <select value={presenterSelection.layout} onChange={event => {
-            setPauseRequest(value => value + 1);
+            speech.pause();
             onPresenterSelection({ ...presenterSelection, layout: event.target.value });
           }}>
             <option value="standard">Standard</option>
@@ -148,14 +142,7 @@ export function ReaderScreen({ presenterSelection = STANDARD, onPresenterSelecti
           </select>
           <p>Saved for this title. Layout applies to continuous text; RSVP keeps its word display.</p>
         </label>}
-        audioSettings={audioPreview && <AudioPanel theme={settings.theme} settings={settings} onChange={patch => {
-        if (patch.readAloudVoice) { setAudioMeasurements(undefined); setObservedWpm(null); setAudioStatus({ state: "paused" }); }
-        onSettingsChange(patch);
-      }} store={audioEngine.store}
-        getEngine={audioEngine.getEngine} pauseReader={() => setPauseRequest(value => value + 1)} mainRunning={running}
-        metadata={audioEngine.metadata} release={audioEngine.release} backend={audioEngine.backend} backendWarning={audioEngine.backendWarning} selectBackend={value => {
-          setAudioMeasurements(undefined); setAudioStatus({ state: "paused" }); audioEngine.selectBackend(value);
-        }} state={audioStatus.state} error={audioStatus.error} measurements={audioMeasurements} observedWpm={observedWpm} />}
+        audioSettings={audioPreview && speech.panel}
         open={showSettings}
         onClose={() => setShowSettings(false)}
         settings={settings}
@@ -177,8 +164,8 @@ export function ReaderScreen({ presenterSelection = STANDARD, onPresenterSelecti
             </div>
           </div>
         ) : <SpeedReader
-          pauseRequest={pauseRequest}
-          audio={audioPreview ? { title, settings, engine: audioEngine.getEngine, onStatus: handleAudioStatus, onMeasurements: setAudioMeasurements, onObservedWpm: setObservedWpm } : undefined}
+          pauseRequest={speech.pauseRequest}
+          audio={audioPreview ? speech.audio : undefined}
           stream={presented.stream}
           layouts={presented.layouts}
           pacing={pacing}

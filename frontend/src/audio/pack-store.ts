@@ -3,7 +3,7 @@ export interface PackAsset {
   sha256: string;
   bytes: number;
   url: string;
-  role: "model" | "voice" | "phonemizer" | "runtime" | "dsp" | "tokenizer";
+  role: "model" | "weights" | "voice" | "phonemizer" | "runtime" | "dsp" | "tokenizer";
   license: string;
 }
 export interface VoicePack {

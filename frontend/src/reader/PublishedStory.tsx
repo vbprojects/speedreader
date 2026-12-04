@@ -1,26 +1,28 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
-import type { LibraryStore } from "../library/store";
-import { protectReaderSession } from "../pwa-update";
 import { LegacyStorageError, PROTOCOL_VERSION, type Snapshot } from "../ingestion/sugarcube/storage-protocol";
 import { createPublishedSession, type PublishedSession, type PublishedSessionStatus } from "./published-session";
 import { PublishedStorageTools } from "./PublishedStorageTools";
 import { acquireStoryAdvisory, type StoryAdvisoryStatus } from "./story-session";
 
+import type { StorySessionProps } from "./StoryReader";
 import { StoryActionMenu } from "./StoryActionMenu";
 import { StoryWordStream } from "./StoryWordStream";
 import { validPassage, type PassageSnapshot } from "../ingestion/sugarcube/story-actions";
 import type { InteractionResponse } from "../interactions/types";
-import type { GlobalSettings } from "../settings/types";
 
-import type { TwineEngine } from "../ingestion/twine-formats";
 import { storyTheme } from "./story-theme";
 
 const initialStatus: PublishedSessionStatus = { saving: false, error: "", retryable: false, blocked: false };
 
-export function PublishedStory({ bookId, library, onBack, settings, engine, actions = false }: { engine: TwineEngine; settings: GlobalSettings; actions?: boolean; bookId: string; library: LibraryStore; onBack: () => void }) {
+export function PublishedStory({
+  bookId, library, onBack, settings, engine, actions = false, playback, settingsButton, speechStatus, onSettingsChange,
+}: StorySessionProps & { actions?: boolean }) {
   const [reading, setReading] = useState(actions);
-  const [viewMode, setViewMode] = useState(settings.viewMode);
+  // The embedded debugger receives the theme on launch. Reader preference
+  // changes must not tear down the live story or its outstanding saves.
+  const themeRef = useRef(settings.theme);
+  themeRef.current = settings.theme;
   const [passage, setPassage] = useState<PassageSnapshot>();
   const [journalError, setJournalError] = useState("");
   const [sidebarError, setSidebarError] = useState("");
@@ -46,7 +48,6 @@ export function PublishedStory({ bookId, library, onBack, settings, engine, acti
   const back = useRef<() => void>(() => {});
   const onBackRef = useRef(onBack);
   useEffect(() => { onBackRef.current = onBack; }, [onBack]);
-  useEffect(() => protectReaderSession(), []);
   useEffect(() => {
     let active = true;
     let frame: HTMLIFrameElement | undefined, port: MessagePort | undefined;
@@ -65,7 +66,7 @@ export function PublishedStory({ bookId, library, onBack, settings, engine, acti
       if (next.error) clearTimeout(timeout);
       if (active) { setStatus(next); if (frame) frame.inert = next.blocked; }
     }
-    const lock = acquireStoryAdvisory(bookId, state => { if (active) setAdvisory(state); });
+    let lock: ReturnType<typeof acquireStoryAdvisory> | undefined;
     back.current = () => {
       if (currentStatus.error) {
         if (window.confirm("Leave without waiting for the latest progress? Export this session first if you want to keep unsaved changes. A transaction already submitted may still finish.")) onBackRef.current();
@@ -80,6 +81,7 @@ export function PublishedStory({ bookId, library, onBack, settings, engine, acti
       if (!active) return;
       if (!source) throw new Error("Story source is missing.");
       setSourceHash(source.sourceHash);
+      lock = acquireStoryAdvisory(bookId, state => { if (active) setAdvisory(state); });
       if (await lock.ready === "occupied" && !allowConcurrent) { if (active) setOccupied(true); return; }
       if (!active) return;
       let saved = await library.loadPublishedStorage(bookId, source.sourceHash);
@@ -172,7 +174,7 @@ export function PublishedStory({ bookId, library, onBack, settings, engine, acti
           writer.receive(data);
         };
         thisPort.onmessageerror = () => { writer.dispose(); changed({ saving: false, retryable: false, blocked: true, error: "Story message could not be decoded." }); };
-        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, engine, theme: settings.theme, actions: true, html: source.html, assets: source.assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
+        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, engine, theme: themeRef.current, actions: true, html: source.html, assets: source.assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
       };
       window.addEventListener("message", connect);
       frame.src = url; mount.current?.appendChild(frame); startTimeout();
@@ -187,9 +189,9 @@ export function PublishedStory({ bookId, library, onBack, settings, engine, acti
       active = false; reply?.(false); command.current = undefined; clearTimeout(timeout);
       document.removeEventListener("visibilitychange", visibility); window.removeEventListener("pagehide", pagehide);
       if (connect) window.removeEventListener("message", connect);
-      session.current?.dispose(); session.current = undefined; port?.close(); frame?.remove(); lock.stop();
+      session.current?.dispose(); session.current = undefined; port?.close(); frame?.remove(); lock?.stop();
     };
-  }, [library, bookId, generation, allowConcurrent, actions, engine, settings.theme]);
+  }, [library, bookId, generation, allowConcurrent, actions, engine]);
 
   async function replaceStored(snapshot: Snapshot, expected: string | null) {
     if (!sourceHash) throw new Error("Story source is missing.");
@@ -212,6 +214,8 @@ export function PublishedStory({ bookId, library, onBack, settings, engine, acti
   }
   return <main className="story-screen story-session" style={storyTheme(settings.theme)}>
     <header className="story-toolbar story-tools story-glass"><button onClick={() => back.current()}>Library</button>{" "}
+      {settingsButton}
+      {wordstreamVisible && speechStatus}
       {connected && <button aria-pressed={debugOpen} disabled={status.blocked || leaving} onClick={() => toggleDebug.current?.(!debugOpen)}>Story debugger</button>}{" "}
       {connected && !debugOpen && <button onClick={() => setReading(value => !value)}>{reading ? "Open Twine" : "Read as wordstream"}</button>}{" "}
       {connected && wordstreamVisible && Boolean(passage?.controls.length) && <button aria-haspopup="dialog"
@@ -247,10 +251,10 @@ export function PublishedStory({ bookId, library, onBack, settings, engine, acti
     <div className="story-stage">
       <div className="story-frame" ref={mount} aria-hidden={wordstreamVisible || undefined} inert={wordstreamVisible} />
       {wordstreamVisible && <div className="story-content">
-        {connected && !status.blocked && (actionsOpen && passage
+        {connected && !status.blocked && !leaving && (actionsOpen && passage
           ? <StoryActionMenu passage={passage} theme={settings.theme} submit={submit} close={() => setActionsOpen(false)} />
           : passage ? <StoryWordStream key={passage.turn + ":" + passage.revision} passage={passage} settings={settings}
-              viewMode={viewMode} setViewMode={setViewMode}
+              playback={playback} viewMode={settings.viewMode} setViewMode={viewMode => onSettingsChange({ viewMode })}
               initialIndex={cursor.current.turn === passage.turn ? cursor.current.index : 0}
               position={index => { if (passage.sidebar !== "open") cursor.current = { turn: passage.turn, index }; }}
               submit={submit} />

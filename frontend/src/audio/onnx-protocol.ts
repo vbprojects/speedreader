@@ -1,6 +1,7 @@
 import type { SynthesisRequest } from "./protocol";
+export type ModelKind = "kokoro" | "piper" | "kitten" | "kitten2";
 export type OnnxCommand =
-  | { type: "initialize"; id: number; model: ArrayBuffer; voice: ArrayBuffer; wasmUrl: string; provider: "wasm" | "webgpu"; kind?: "kokoro" | "piper" | "kitten" }
+  | { type: "initialize"; id: number; model: ArrayBuffer; voice: ArrayBuffer; wasmUrl: string; provider: "wasm" | "webgpu"; kind?: ModelKind; weights?: ArrayBuffer }
   | { type: "synthesize"; id: number; request: SynthesisRequest }
   | { type: "dispose"; id: number };
 export type OnnxReply =

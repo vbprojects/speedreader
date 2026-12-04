@@ -1,6 +1,6 @@
 import "./audio-settings.css";
 import { VoiceSelector } from "./VoiceSelector";
-import { speechModelLabel, kittenVoice } from "./voice-catalog";
+import { speechModelLabel, kittenVoice, requiresCpu } from "./voice-catalog";
 import { voiceLabel } from "./voice-pack";
 import { useVoiceDownload } from "./use-voice-download";
 import { useEffect, useRef, useState } from "react";
@@ -111,7 +111,7 @@ export function AudioPanel({ settings, onChange, store, metadata, release, backe
         setMessage(`${value === "webgpu" ? "WebGPU" : "CPU / WASM"} selected. Enable Read aloud, then press Play.`);
       }}>
         <option value="wasm">CPU / WASM</option>
-        <option value="webgpu">WebGPU</option>
+        <option value="webgpu" disabled={requiresCpu(settings.readAloudVoice)}>WebGPU</option>
       </select>
     </label>
     <p className="audio-description">Backend choice is remembered for this browser across books and reloads.</p>

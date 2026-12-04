@@ -51,9 +51,10 @@ const catalogPacks = new Map(PIPER_VOICES.map(voice => [voice.id, {
   ],
 }]));
 const kittenPacks = new Map(KITTEN_VOICES.map(voice => [voice.id, {
-  id: voice.id, version: "0.8-1", runtimeRevision: "ort-web-1.30.0-headtts-kitten-bridge-1-dsp-2.1.1",
+  id: voice.id, version: `${voice.family.version}-1`, runtimeRevision: "ort-web-1.30.0-headtts-kitten-bridge-1-dsp-2.1.1",
   assets: [
     { role: "model" as const, ...voice.variant.model, license: "Apache-2.0" },
+    ...(voice.variant.weights ? [{ role: "weights" as const, ...voice.variant.weights, license: "Apache-2.0" }] : []),
     { role: "voice" as const, ...voice.variant.voice, license: "Apache-2.0" },
     HEART_PACK.assets[2], HEART_PACK.assets[3],
   ],

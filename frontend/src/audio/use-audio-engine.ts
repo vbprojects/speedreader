@@ -1,5 +1,5 @@
 import { loadSpeechBackend, saveSpeechBackend } from "./backend-preference";
-import { DEFAULT_VOICE } from "./voice-catalog";
+import { DEFAULT_VOICE, requiresCpu } from "./voice-catalog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KokoroEngine } from "./kokoro-engine";
 import { CachedAssets, PackStore } from "./pack-store";
@@ -14,6 +14,7 @@ export function useAudioEngine(voice = DEFAULT_VOICE) {
   const generation = useRef(0);
   const [backend, setBackend] = useState(loadSpeechBackend);
   const preferred = useRef(backend);
+  const cpuOnly = requiresCpu(voice);
   const [backendWarning, setBackendWarning] = useState("");
   const release = useCallback(() => {
     generation.current++; engine.current?.dispose(); engine.current = null; pending.current = null;
@@ -28,7 +29,7 @@ export function useAudioEngine(voice = DEFAULT_VOICE) {
         if (!installed || installed.version !== pack.version || installed.runtimeRevision !== pack.runtimeRevision) {
           throw new Error("Install or repair the English voice before playing");
         }
-        await next.initialize(asset => store.resolve(asset), preferred.current);
+        await next.initialize(asset => store.resolve(asset), cpuOnly ? "wasm" : preferred.current);
         if (version !== generation.current) { next.dispose(); throw new Error("Reader session changed"); }
         return next;
       })().catch(error => {
@@ -37,13 +38,13 @@ export function useAudioEngine(voice = DEFAULT_VOICE) {
       });
     }
     return pending.current;
-  }, [metadata, store, voice, pack]);
+  }, [metadata, store, voice, pack, cpuOnly]);
   const selectBackend = useCallback((value: "wasm" | "webgpu") => {
     try { saveSpeechBackend(value); setBackendWarning(""); }
     catch { setBackendWarning("This backend is selected for now, but could not be saved in this browser."); }
     preferred.current = value; setBackend(value); release();
   }, [release]);
-  return { store, metadata, getEngine, release, backend, backendWarning, selectBackend };
+  return { store, metadata, getEngine, release, backend: cpuOnly ? "wasm" as const : backend, backendWarning, selectBackend };
 }
 export function audioPreviewEnabled(): boolean {
   // Experimental controls are visible in all builds; playback remains opt-in.

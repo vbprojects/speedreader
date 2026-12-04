@@ -93,3 +93,9 @@ test("native numberboxes, multiline inputs and prepended reveals survive replay"
   assert.deepEqual(restore(story, "hash", checkpoint("hash", turn, events, "saved")).turn, turn);
   assert.throws(() => respond(story, initial, events[0].id, "NaN"), /finite number/);
 });
+
+test("reader preferences can be saved before the first native turn", () => {
+  const story = { first: "Start", passages: new Map([["Start", "Welcome."]]) };
+  assert.deepEqual(restore(story, "hash", {}), restore(story, "hash"));
+  assert.throws(() => restore(story, "hash", { schemaVersion: 42 }), /Incompatible/);
+});
