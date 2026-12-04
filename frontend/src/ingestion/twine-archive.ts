@@ -1,13 +1,8 @@
 import { detectTwineDocument } from "./sugarcube/detect";
 import { InvalidTwineStoryError, type HtmlDocumentParser } from "./sugarcube/types";
 import JSZip from "jszip";
-import { assertFileSize, assertIngestionLimit, INGESTION_LIMITS } from "./limits";
+import { isTwineZip } from "./twine-formats";
 import type { FileInfo } from "./types";
-
-type ZipEntryWithSizes = JSZip.JSZipObject & {
-  unsafeOriginalName?: string;
-  _data?: { compressedSize?: number; uncompressedSize?: number };
-};
 
 export class InvalidTwineArchiveError extends Error {
   constructor(message: string) {
@@ -28,13 +23,7 @@ export interface ExtractedTwinePackage {
   assets: TwineArchiveAsset[];
 }
 
-function isZipCandidate(file: FileInfo): boolean {
-  const type = file.mimeType?.split(";", 1)[0].trim().toLowerCase();
-  if (type === "text/html") return false;
-  return file.extension.toLowerCase() === "zip" || type === "application/zip" || type === "application/x-zip-compressed";
-}
-
-function safeEntryName(entry: ZipEntryWithSizes): string {
+function safeEntryName(entry: JSZip.JSZipObject): string {
   const original = entry.unsafeOriginalName ?? entry.name;
   if (!original || original.startsWith("/") || original.includes("\\") || original.includes("\0")
     || original.split("/").some((part) => part === "..")) {
@@ -72,48 +61,31 @@ export function assetMimeType(name: string): string {
   } as Record<string, string>)[extension ?? ""] ?? "application/octet-stream";
 }
 
-function exactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-}
-
-/** Extract one unambiguous Twine document and retain its bounded package assets. */
+/** Extract one unambiguous Twine document and retain its package assets. */
 export async function extractTwinePackage(file: FileInfo, parseHtml?: HtmlDocumentParser): Promise<ExtractedTwinePackage | null> {
-  if (!isZipCandidate(file)) return null;
-  assertFileSize(file.data.byteLength);
+  if (!isTwineZip(file)) return null;
   let archive: JSZip;
   try {
     archive = await JSZip.loadAsync(file.data);
   } catch {
     throw new InvalidTwineArchiveError("The selected file is not a valid ZIP archive.");
   }
-  const entries = Object.values(archive.files).filter((entry) => !entry.dir) as ZipEntryWithSizes[];
-  assertIngestionLimit(entries.length, INGESTION_LIMITS.maxEpubEntries, "Twine archive entries");
-  let expandedBytes = 0;
-  const candidates: Array<{ entry: ZipEntryWithSizes; name: string; score: number }> = [];
+  const entries = Object.values(archive.files).filter((entry) => !entry.dir);
+  const candidates: Array<{ entry: JSZip.JSZipObject; name: string; score: number }> = [];
   for (const entry of entries) {
     const name = safeEntryName(entry);
-    const compressed = Number(entry._data?.compressedSize);
-    const expanded = Number(entry._data?.uncompressedSize);
-    if (!Number.isSafeInteger(compressed) || compressed < 0 || !Number.isSafeInteger(expanded) || expanded < 0) {
-      throw new InvalidTwineArchiveError(`The Twine archive entry ${name} has invalid size metadata.`);
-    }
-    assertIngestionLimit(expanded, INGESTION_LIMITS.maxEpubEntryBytes, `Twine archive entry ${name}`);
-    expandedBytes += expanded;
-    assertIngestionLimit(expandedBytes, INGESTION_LIMITS.maxEpubExpandedBytes, "Twine archive expanded size");
-    if (expanded > 0 && (compressed === 0 || expanded / compressed > INGESTION_LIMITS.maxEpubCompressionRatio)) {
-      throw new InvalidTwineArchiveError(`The Twine archive entry ${name} has an unsafe compression ratio.`);
-    }
     if (/\.html?$/iu.test(name)) candidates.push({ entry, name, score: candidateScore(name) });
   }
   if (candidates.length === 0) throw new InvalidTwineArchiveError("The ZIP archive does not contain an HTML story.");
   candidates.sort((left, right) => left.score - right.score || left.name.localeCompare(right.name));
-  const valid: Array<{ entry: ZipEntryWithSizes; file: FileInfo; score: number }> = [];
+  let selected: { entry: JSZip.JSZipObject; file: FileInfo; score: number } | undefined;
   let invalid: InvalidTwineStoryError | undefined;
   for (const candidate of candidates) {
-    let bytes: Uint8Array;
+    if (selected && candidate.score > selected.score) break;
+    let bytes: ArrayBuffer;
     let html: string;
     try {
-      bytes = await candidate.entry.async("uint8array");
+      bytes = await candidate.entry.async("arraybuffer");
       html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
       continue;
@@ -128,26 +100,19 @@ export async function extractTwinePackage(file: FileInfo, parseHtml?: HtmlDocume
     }
     const parts = candidate.name.split("/");
     const name = parts[parts.length - 1] || "story.html";
-    valid.push({
+    if (selected) throw new InvalidTwineArchiveError("The ZIP archive contains multiple possible Twine stories. Import the intended HTML file directly.");
+    selected = {
       entry: candidate.entry,
       score: candidate.score,
-      file: { name, extension: name.toLowerCase().endsWith(".htm") ? "htm" : "html", mimeType: "text/html", data: exactArrayBuffer(bytes) },
-    });
+      file: { name, extension: name.toLowerCase().endsWith(".htm") ? "htm" : "html", mimeType: "text/html", data: bytes },
+    };
   }
-  if (valid.length === 0) throw new InvalidTwineArchiveError(invalid?.message ?? "The ZIP archive does not contain a supported published Twine story.");
-  if (valid.length > 1 && valid[0].score === valid[1].score) {
-    throw new InvalidTwineArchiveError("The ZIP archive contains multiple possible Twine stories. Import the intended HTML file directly.");
-  }
-  const selected = valid[0];
-  let assetBytes = 0;
+  if (!selected) throw new InvalidTwineArchiveError(invalid?.message ?? "The ZIP archive does not contain a supported published Twine story.");
   const assets: TwineArchiveAsset[] = [];
   for (const entry of entries) {
     if (entry === selected.entry || entry.name.startsWith("__MACOSX/") || /(?:^|\/)\.DS_Store$/u.test(entry.name)) continue;
-    const expanded = Number(entry._data?.uncompressedSize);
-    assetBytes += expanded;
-    assertIngestionLimit(assetBytes, INGESTION_LIMITS.maxFileBytes, "Twine archive stored assets");
-    const bytes = await entry.async("uint8array");
-    assets.push({ path: entry.name, mimeType: assetMimeType(entry.name), data: exactArrayBuffer(bytes) });
+    const bytes = await entry.async("arraybuffer");
+    assets.push({ path: entry.name, mimeType: assetMimeType(entry.name), data: bytes });
   }
   return { file: selected.file, entryPath: selected.entry.name, assets };
 }

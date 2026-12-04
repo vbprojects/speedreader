@@ -14,7 +14,6 @@ const MAX_REDIRECTS = 4;
 
 export const GUTENBERG_GATEWAY_MAX_BYTES = 128 * 1024 * 1024;
 export const CATALOG_GATEWAY_MAX_BYTES = 2 * 1024 * 1024;
-export const TWINE_GATEWAY_MAX_BYTES = 128 * 1024 * 1024;
 
 export interface GutenbergGatewayEnv {
   ALLOWED_ORIGINS?: string;
@@ -459,9 +458,6 @@ async function fetchTwineSource(url: URL, fetchImpl: typeof fetch): Promise<{ re
       continue;
     }
     if (response.status !== 200 || !response.body) throw new GatewayError(502, `The Twine release returned ${response.status}.`);
-    const contentLength = Number(response.headers.get("content-length"));
-    if (!Number.isSafeInteger(contentLength) || contentLength < 1) throw new GatewayError(502, "The Twine release did not provide a usable file size.");
-    if (contentLength > TWINE_GATEWAY_MAX_BYTES) throw new GatewayError(413, "The Twine release exceeds Speedreader's size limit.");
     const upstreamType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
     const zip = /\.zip$/iu.test(current.pathname) || upstreamType === "application/zip" || upstreamType === "application/x-zip-compressed";
     const html = /\.html?$/iu.test(current.pathname) || upstreamType === "text/html";
@@ -492,10 +488,10 @@ export async function handleTwineGateway(
     const detail = await fetchIfdbTwineDetail(acquisition.tuid, fetchImpl);
     const source = await twineSourceFor(acquisition, detail, fetchImpl);
     const downloaded = await fetchTwineSource(source, fetchImpl);
-    const contentLength = downloaded.response.headers.get("content-length")!;
+    const contentLength = downloaded.response.headers.get("content-length");
     const headers = corsHeaders(origin);
     headers.set("Cache-Control", "no-store");
-    headers.set("Content-Length", contentLength);
+    if (contentLength !== null) headers.set("Content-Length", contentLength);
     headers.set("Content-Type", downloaded.contentType);
     headers.set("Content-Disposition", "attachment");
     headers.set("X-Content-Type-Options", "nosniff");

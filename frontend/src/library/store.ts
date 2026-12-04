@@ -149,7 +149,6 @@ export class LibraryStore {
 
   /** Import a file: hash → ingest → metadata → persist. Dedupes by hash. */
   async importFile(file: FileInfo, parseHtml?: HtmlDocumentParser): Promise<ImportResult> {
-    assertFileSize(file.data.byteLength);
     const extractedTwine = await extractTwinePackage(file, parseHtml);
     if (extractedTwine) {
       return this.importTwineSource(
@@ -163,6 +162,7 @@ export class LibraryStore {
     if (isHtmlFile(file) && detectTwineDocument(new TextDecoder().decode(file.data), parseHtml)) {
       return this.importTwineSource(file, parseHtml);
     }
+    assertFileSize(file.data.byteLength);
     const id = await sha256(file.data);
 
     if (this.engine.parserFor(file)?.format === "epub" && !(await this.db.getSourceFile(id))) {
@@ -295,7 +295,6 @@ export class LibraryStore {
     entryPath?: string,
     engineFilter?: TwineEngine,
   ): Promise<ImportResult> {
-    assertFileSize(file.data.byteLength);
     const id = sourceHash ?? await sha256(file.data);
     const existing = await this.db.getBook(id);
     const existingSource = await this.db.getInteractiveSource(id);

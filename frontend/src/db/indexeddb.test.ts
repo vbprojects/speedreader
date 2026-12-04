@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { indexedDB, IDBKeyRange } from "fake-indexeddb";
+import type { StoredInteractiveSource } from "./types";
 import { IndexedDb } from "./indexeddb";
 import { PUBLISHED_BUDGET_BYTES } from "./published-storage";
 import { textToStream } from "../ingestion/text";
@@ -17,13 +18,23 @@ test("version two upgrade preserves books and adds originals, selections, blocks
     request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
   });
   const book = { id: "test", title: "Test", author: "Author", format: "epub", addedAt: 1, wordCount: 2, chapterCount: 1, parserVersion: 1 };
+  const story: StoredInteractiveSource = {
+    bookId: "story", sourceHash: "story", format: "sugarcube-2-runtime", schemaVersion: 1,
+    story: { title: "Twine", ifid: "test", startNode: "1" }, mimeType: "text/html", html: "<p>café</p>",
+    assets: [{ path: "image.png", mimeType: "image/png", data: new Uint8Array([1, 2, 3]).buffer }],
+  };
   await new Promise<void>((resolve,reject) => {
-    const tx = old.transaction("books","readwrite"); tx.objectStore("books").put(book);
+    const tx = old.transaction(["books", "interactiveSources"], "readwrite");
+    tx.objectStore("books").put(book);
+    tx.objectStore("interactiveSources").put(story);
     tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
   });
   old.close();
   const db = new IndexedDb();
   assert.deepEqual(await db.getBook("test"),book);
+  assert.deepEqual(await db.getInteractiveSource("story"), story);
+  await db.saveInteractiveSource(story);
+  assert.deepEqual(await new IndexedDb().getInteractiveSource("story"), story);
   assert.deepEqual(await db.getPublishedStorageUsage(), { usedBytes: 0, limitBytes: PUBLISHED_BUDGET_BYTES, unaccountedStories: 0 });
   const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("speedreader", 4);

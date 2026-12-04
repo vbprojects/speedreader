@@ -12,7 +12,7 @@ Use **Read a sample**, **Paste text**, **Import file**, or **Find books** to beg
 
 ### Twine stories and passage actions
 
-Speedreader recognizes SugarCube, Harlowe, Chapbook, Snowman, and classic Twine 1 Sugarcane and Jonah publications. Import the published HTML, a ZIP release, or an HTML folder with companion assets. In **Find books**, the **Twine story** filter shows the IFDB catalog.
+Speedreader recognizes SugarCube, Harlowe, Chapbook, Snowman, and classic Twine 1 Sugarcane and Jonah publications. Import the published HTML, a ZIP release, or an HTML folder with companion assets. Twine imports have no app-imposed size or file-count limit. Available browser memory and storage determine how large a story you can open. In **Find books**, the **Twine story** filter shows the IFDB catalog.
 
 **Read as wordstream** follows the current passage as the author's engine renders it. At the end of the passage, choose a link or answer a prompt. Open **Actions** at any time to follow a branch, edit a field, toggle an option, or reveal content. The reader supports multiline answers, numeric and range fields, multiple selections, and Harlowe click, hover, and double-click links. Use **Open Twine** for custom widgets or to switch to the published interface mid-passage.
 

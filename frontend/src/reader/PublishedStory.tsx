@@ -1,5 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import { storyBlobs } from "../ingestion/sugarcube/source-blobs";
 import { LegacyStorageError, PROTOCOL_VERSION, type Snapshot } from "../ingestion/sugarcube/storage-protocol";
 import { createPublishedSession, type PublishedSession, type PublishedSessionStatus } from "./published-session";
 import { PublishedStorageTools } from "./PublishedStorageTools";
@@ -174,7 +175,8 @@ export function PublishedStory({
           writer.receive(data);
         };
         thisPort.onmessageerror = () => { writer.dispose(); changed({ saving: false, retryable: false, blocked: true, error: "Story message could not be decoded." }); };
-        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, engine, theme: themeRef.current, actions: true, html: source.html, assets: source.assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
+        const { html, assets } = storyBlobs(source);
+        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, engine, theme: themeRef.current, actions: true, html, assets: assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
       };
       window.addEventListener("message", connect);
       frame.src = url; mount.current?.appendChild(frame); startTimeout();

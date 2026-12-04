@@ -41,10 +41,10 @@ import type { TwineEngine } from "../twine-formats";
   interface Launch {
     v: 2;
     epoch: string;
-    html: string;
+    html: string | Blob;
     local: Entries;
     session: Entries;
-    assets: { path: string; mimeType: string; data: ArrayBuffer }[];
+    assets: { path: string; mimeType: string; data: ArrayBuffer | Blob }[];
     entryPath?: string;
     actions?: boolean;
     engine?: TwineEngine;
@@ -54,7 +54,7 @@ import type { TwineEngine } from "../twine-formats";
   async function boot(event: MessageEvent<Launch>) {
     if (event.source !== parent || event.origin !== hostOrigin || event.ports.length !== 1) return;
     if (!event.data || event.data.v !== storageProtocol.PROTOCOL_VERSION || !storageProtocol.validToken(event.data.epoch)
-      || typeof event.data.html !== "string" || !Array.isArray(event.data.assets)) { event.ports[0].close(); return; }
+      || (typeof event.data.html !== "string" && !(event.data.html instanceof Blob)) || !Array.isArray(event.data.assets)) { event.ports[0].close(); return; }
     window.removeEventListener("message", boot);
     const port = event.ports[0];
     const launch = event.data;
@@ -63,6 +63,7 @@ import type { TwineEngine } from "../twine-formats";
       const bridge = storageFrame.createStorageBridge(storageProtocol, port, storageProtocol.parseSnapshot(launch), launch.epoch, undefined, actionJournal.PREFIX);
       Object.defineProperty(window, "localStorage", { value: bridge.local });
       Object.defineProperty(window, "sessionStorage", { value: bridge.session });
+      const sourceHtml = typeof launch.html === "string" ? launch.html : await launch.html.text();
       // Open before installing story listeners: document.open removes listeners
       // from the old document and window. The private message port survives.
       document.open();
@@ -74,7 +75,7 @@ import type { TwineEngine } from "../twine-formats";
       const assets = new Map<string, string>();
       for (const asset of launch.assets) {
         const url = new URL(asset.path, packageRoot);
-        assets.set(url.href, URL.createObjectURL(new Blob([asset.data], { type: asset.mimeType })));
+        assets.set(url.href, URL.createObjectURL(asset.data instanceof Blob ? asset.data : new Blob([asset.data], { type: asset.mimeType })));
       }
       function resource(path: string, base = entry.href) {
         try {
@@ -96,7 +97,7 @@ import type { TwineEngine } from "../twine-formats";
       // Resolve files referenced by a packaged stylesheet against that stylesheet.
       for (const asset of launch.assets.filter(asset => asset.mimeType === "text/css")) {
         const url = new URL(asset.path, packageRoot).href;
-        const text = css(new TextDecoder().decode(asset.data), url);
+        const text = css(asset.data instanceof Blob ? await asset.data.text() : new TextDecoder().decode(asset.data), url);
         assets.set(url, URL.createObjectURL(new Blob([text], { type: "text/css" })));
       }
       function resolveElement(element: Element) {
@@ -107,7 +108,7 @@ import type { TwineEngine } from "../twine-formats";
           if (resolved !== original) element.setAttribute(name, resolved);
         }
       }
-      let html = launch.html;
+      let html = sourceHtml;
       if (assets.size) {
         const doc = new DOMParser().parseFromString(html, "text/html");
         doc.querySelectorAll("[src],[href],[poster],[data],[style]").forEach(resolveElement);
@@ -238,7 +239,7 @@ import type { TwineEngine } from "../twine-formats";
         }
       }
       function readPassages() {
-        const doc = new DOMParser().parseFromString(launch.html, "text/html");
+        const doc = new DOMParser().parseFromString(sourceHtml, "text/html");
         return Array.from(doc.querySelectorAll("tw-storydata > tw-passagedata, #storeArea > [tiddler], #store-area > [tiddler]"),
           el => ({ name: el.getAttribute("name") ?? el.getAttribute("tiddler") ?? "", text: el.textContent ?? "" }));
       }

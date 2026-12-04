@@ -234,9 +234,10 @@ export class ConstrainedForeignLibraryHost implements ForeignLibraryHost {
         ? response.headers.get(GATEWAY_SOURCE_HEADER) ?? url.toString()
         : response.url || url.toString();
       assertAllowedUrl(sourceUrl, this.manifest);
-      const configuredLimit = this.manifest.permissions.maxResponseBytes ?? INGESTION_LIMITS.maxFileBytes;
-      const limit = Math.min(request.maxResponseBytes ?? configuredLimit, configuredLimit, INGESTION_LIMITS.maxFileBytes);
-      const body = await readLimited(response, limit);
+      const storyDownload = routedThroughGateway && request.gateway?.route === "twine" && response.ok;
+      const limit = Math.min(storyDownload ? Infinity : INGESTION_LIMITS.maxFileBytes,
+        this.manifest.permissions.maxResponseBytes ?? Infinity, request.maxResponseBytes ?? Infinity);
+      const body = Number.isFinite(limit) ? await readLimited(response, limit) : await response.arrayBuffer();
       return {
         status: response.status,
         statusText: response.statusText,

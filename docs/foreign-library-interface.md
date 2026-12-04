@@ -31,7 +31,7 @@ Each plugin exposes one immutable `ForeignLibraryManifest` and an asynchronous `
 | `permissions.manualDownloadOrigins` | Exact HTTPS origins the UI may open for user-directed downloads |
 | `permissions.credentials` | Named credential slots; never credential values |
 | `permissions.rateLimit` | Host-enforced concurrency/spacing ceiling |
-| `permissions.maxResponseBytes` | Per-response ceiling, also capped by ingestion limits |
+| `permissions.maxResponseBytes` | Per-response ceiling. The host also caps ordinary responses at 128 MiB and streams Twine release downloads through the gateway without that default cap. |
 
 Supported v2 capabilities are `catalog.search`, `catalog.browse`, `item.resolve`, and `item.acquire`. Every plugin must resolve and acquire items; search and browse are optional but must match the methods exposed by its session.
 
@@ -99,7 +99,7 @@ The bundled adapters are:
 - `org.gutenberg.catalog` searches Project Gutenberg's OPDS feed, resolves EPUB editions, prefers EPUB3 with images, and preserves license and canonical-source metadata. Its final EPUB acquisition may use the allowlisted Worker; search and resolution remain direct. If the gateway is absent or unavailable, the selector offers a manual browser download followed by a constrained file picker.
 - `org.ifdb.twine` uses [IFDB's official JSON search API](https://ifdb.org/api/search) with its required Twine system constraint. Opening the source uses a small bundled featured shelf and makes no request; explicit searches make one throttled, session-cached API request. Opening a result lazily makes one cached [viewgame](https://ifdb.org/api/viewgame) request to discover downloadable and playable releases. Supported IF Archive HTML/ZIP releases are acquired through the constrained `twine` Worker route. If IFDB has no supported release, the Worker searches IF Archive by exact TUID. The canonical IFDB source-page option remains available for external hosts and missing or ambiguous packages.
 
-ZIP ingestion recognizes the same published Twine engines as HTML and folder imports. It applies the same entry-count, expanded-size, per-entry-size, and compression-ratio ceilings as EPUB preflight, rejects unsafe paths, prefers a root `index.html`, and refuses ambiguous archives. The isolated story frame loads the selected HTML and its bundled assets using their package-relative paths.
+ZIP ingestion recognizes the same published Twine engines as HTML and folder imports. It accepts stories and companion assets up to the device’s available memory and storage, checks paths, prefers a root `index.html`, and reports ambiguous archives. The isolated story frame loads the selected HTML and its bundled assets using their package-relative paths.
 - `org.arxiv.catalog` uses the [arXiv Atom API](https://info.arxiv.org/help/api/) with a single connection and a three-second request interval. PDF acquisition is manual from `arxiv.org`; the Worker handles metadata only and never stores or serves papers, following the [arXiv API terms](https://info.arxiv.org/help/api/tou.html).
 - `ai.openrouter.models` uses [OpenRouter's model catalog API](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties) to browse popular text-output models and search by provider or model name. Selecting a model creates a reusable LLM Chat item containing only OpenRouter's public API base URL and model ID. The API key is requested by the existing connection dialog and may be stored only in Speedreader's encrypted credential vault.
 

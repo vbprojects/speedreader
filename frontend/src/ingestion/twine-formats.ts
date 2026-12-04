@@ -19,3 +19,9 @@ export function engineForFormat(format: string | null | undefined): TwineEngine 
 export function isHtmlFile(file: { extension: string; mimeType?: string }): boolean {
   return /^html?$/i.test(file.extension) || file.mimeType?.split(";", 1)[0].trim().toLowerCase() === "text/html";
 }
+
+export function isTwineZip(file: { extension: string; mimeType?: string }): boolean {
+  const type = file.mimeType?.split(";", 1)[0].trim().toLowerCase();
+  if (type === "text/html") return false;
+  return file.extension.toLowerCase() === "zip" || type === "application/zip" || type === "application/x-zip-compressed";
+}

@@ -6,7 +6,7 @@ The Worker is not a general proxy. It accepts only unauthenticated `GET` request
 
 - `/v1/gutenberg` accepts exact `https://www.gutenberg.org/ebooks/{id}.epub...` acquisition URLs, validates the same-book redirect, requires EPUB content and a declared size, rejects files above 128 MiB, and streams the response.
 - `/v1/catalog` accepts only documented IFDB Twine search/detail queries and arXiv Atom queries capped at 25 results. IFDB responses carry a short client/edge cache lifetime. The route rejects redirects, unexpected content types, and metadata above 2 MiB before returning buffered JSON or XML.
-- `/v1/twine` accepts an opaque IFDB resolver request containing a validated TUID and offer index/mode. It re-resolves the offer from IFDB, permits only IF Archive game paths and its unboxing service, can search the Archive by exact TUID, follows at most four revalidated redirects, requires HTML/ZIP content with a declared size, and streams at most 128 MiB. External IFDB links are rejected rather than proxied.
+- `/v1/twine` accepts an opaque IFDB resolver request containing a validated TUID and offer index/mode. It re-resolves the offer from IFDB, permits only IF Archive game paths and its unboxing service, can search the Archive by exact TUID, follows at most four revalidated redirects, streams HTML/ZIP releases directly to the reader, including releases without a declared size. External IFDB links are rejected rather than proxied.
 
 All routes strip upstream headers and disable storage. Twine acquisition does not reflect the resolved external URL to the caller. IFDB and IF Archive requests use a fixed non-browser user agent.
 

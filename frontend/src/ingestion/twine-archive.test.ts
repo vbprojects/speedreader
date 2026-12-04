@@ -60,7 +60,8 @@ test("Twine ZIP extraction rejects traversal paths", async () => {
 
 test("Twine ZIP extraction retains separate local assets", async () => {
   const withAsset = story("Assets").replace("</head>", '<link rel="stylesheet" href="styles/story.css"></head>');
-  const extracted = await extractTwinePackage(await archive({ "index.html": withAsset, "styles/story.css": "body{}" }));
+  const extracted = await extractTwinePackage(await archive({ "index.html": withAsset, "styles/story.css": "body{}", "empty.js": "" }));
+  equal(extracted?.assets.find(asset => asset.path === "empty.js")?.data.byteLength, 0);
   equal(extracted?.assets[0].path, "styles/story.css");
   equal(extracted?.assets[0].mimeType, "text/css");
   equal(new TextDecoder().decode(extracted?.assets[0].data), "body{}");

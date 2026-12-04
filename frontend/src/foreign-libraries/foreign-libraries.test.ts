@@ -156,6 +156,17 @@ test("Twine acquisition never sends an opaque resolver URL directly", async () =
   equal(called, false);
 });
 
+test("Twine releases can exceed the document ceiling while catalog requests stay bounded", async () => {
+  const large = { "Content-Length": String(129 * 1024 * 1024) };
+  const host = new ConstrainedForeignLibraryHost(new TwineForeignLibrary().manifest,
+    async () => new Response("release", { headers: large }), undefined, "https://gateway.example");
+  const url = "https://ifdb.org/viewgame?speedreader=archive&id=ltwvgb2lubkx82yi";
+  const response = await host.request({ url, gateway: { route: "twine" } });
+  equal(new TextDecoder().decode(response.body), "release");
+  await rejects(host.request({ url, gateway: { route: "catalog" } }), /exceeds/);
+  await rejects(host.request({ url, gateway: { route: "twine" }, maxResponseBytes: 3 }), /exceeds/);
+});
+
 const SEARCH_XML = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <entry>

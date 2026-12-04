@@ -160,7 +160,7 @@ function ifdbDetail(overrides: Record<string, unknown> = {}): string {
   });
 }
 
-test("Twine gateway resolves an IFDB offer and streams a bounded IF Archive release", async () => {
+test("Twine gateway resolves an IFDB offer and streams an IF Archive release", async () => {
   const requests: string[] = [];
   const response = await handleTwineGateway(twineRequest("download", 0), {
     fetchImpl: async (input, init) => {
@@ -183,6 +183,19 @@ test("Twine gateway resolves an IFDB offer and streams a bounded IF Archive rele
   equal(requests.length, 2);
 });
 
+test("the Twine gateway forwards large releases without buffering their contents", async () => {
+  const length = String(129 * 1024 * 1024);
+  const response = await handleTwineGateway(twineRequest("download", 0), {
+    fetchImpl: async input => String(input).startsWith("https://ifdb.org/viewgame?")
+      ? new Response(ifdbDetail(), { headers: { "Content-Type": "application/json" } })
+      : new Response(new ReadableStream(), { headers: { "Content-Length": length, "Content-Type": "application/zip" } }),
+  });
+  try {
+    equal(response.status, 200);
+    equal(response.headers.get("content-length"), length);
+  } finally { await response.body?.cancel(); }
+});
+
 test("Twine gateway captures a supported IF Archive playable page", async () => {
   const html = "<!doctype html><tw-storydata></tw-storydata>";
   const response = await handleTwineGateway(twineRequest("play"), {
@@ -193,7 +206,7 @@ test("Twine gateway captures a supported IF Archive playable page", async () => 
           headers: { "Content-Type": "application/json" },
         });
       }
-      return new Response(html, { headers: { "Content-Length": String(html.length), "Content-Type": "text/html" } });
+      return new Response(html, { headers: { "Content-Type": "text/html" } });
     },
   });
   equal(response.status, 200);

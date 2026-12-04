@@ -1,4 +1,3 @@
-import { assertFileSize } from "../limits";
 import { isHtmlFile, TWINE_ENGINES, TWINE_FORMATS, type TwineEngine, type TwineFormat } from "../twine-formats";
 import {
   InvalidTwineStoryError, TWINE_EXECUTABLE_WARNING, SUGARCUBE_EXECUTABLE_WARNING, SUGARCUBE_RUNTIME_FORMAT,
@@ -68,7 +67,6 @@ export function detectTwineDocument(html: string, parseHtml: HtmlDocumentParser 
 }
 
 export function detectTwineSource({ file, sourceHash, parseHtml }: TwineSourceInput, engineFilter?: TwineEngine): DetectedTwineSource | null {
-  assertFileSize(file.data.byteLength);
   if (!isHtmlFile(file)) return null;
   if (!/^[a-f0-9]{64}$/i.test(sourceHash)) throw new InvalidTwineStoryError("Twine source hash must be a SHA-256 hex digest");
   let html: string;

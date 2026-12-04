@@ -4,6 +4,13 @@ A running log of setup, findings, and decisions for the speedreader project.
 
 ---
 
+## 2026-12-04 — Uncapped Twine story imports
+
+- Removed the 128 MiB import cap for published Twine HTML, ZIP files, and IFDB downloads. Folder and ZIP imports also accept companion assets without app-imposed limits on file size, total size, or file count.
+- Large stories and their media now use browser blobs for storage and playback. Verified in Chromium that a 173 MiB HTML story and a folder containing a 129 MiB audio file both reopened and played after a reload.
+
+---
+
 ## 2026-12-04 — Twine narration and offline voice choices
 
 - Open **Settings** from Twine to choose and install a voice for that story. Use **Read passage aloud** in native actions or **Play** in the wordstream.

@@ -1,5 +1,4 @@
 import { fileFromBrowserFile } from "../ingestion/file-source";
-import { assertFileSize, assertIngestionLimit, INGESTION_LIMITS } from "../ingestion/limits";
 import { detectTwineDocument } from "../ingestion/sugarcube";
 import { assetMimeType, type TwineArchiveAsset } from "../ingestion/twine-archive";
 import { sha256 } from "./hash";
@@ -11,8 +10,6 @@ const relativePath = (file: File) => file.webkitRelativePath.split("/").slice(1)
 export function folderImporter(library: LibraryStore, files: File[]) {
   const companions = files.filter(file => !/\.html?$/i.test(file.name));
   async function readAssets() {
-    assertIngestionLimit(companions.length, INGESTION_LIMITS.maxEpubEntries, "Story folder entries");
-    assertFileSize(companions.reduce((bytes, file) => bytes + file.size, 0));
     const assets: TwineArchiveAsset[] = [];
     const hashes: string[][] = [];
     for (const file of companions) {

@@ -5,6 +5,7 @@
 // path.
 
 import type { Book, CoverImage, Db, ReaderState, StoredInteractiveSource, StoredStream } from "./types";
+import { storyBlobs } from "../ingestion/sugarcube/source-blobs";
 import { appendToWordStream } from "../ingestion/interactive";
 
 import { STORE_PUBLISHED, STORE_PUBLISHED_USAGE, STORE_PUBLISHED_BUDGET, PUBLISHED_STORES,
@@ -137,13 +138,21 @@ export class IndexedDb implements Db {
   async getInteractiveSource(bookId: string): Promise<StoredInteractiveSource | null> {
     const db = await this.db();
     const tx = db.transaction(STORE_SOURCES, "readonly");
-    return (await reqResult(tx.objectStore(STORE_SOURCES).get(bookId))) ?? null;
+    type BlobSource = Omit<StoredInteractiveSource, "html" | "assets"> & ReturnType<typeof storyBlobs>;
+    const source: BlobSource | StoredInteractiveSource | undefined = await reqResult(tx.objectStore(STORE_SOURCES).get(bookId));
+    if (!source) return null;
+    // Earlier records contain the HTML string and asset buffers directly.
+    const html = typeof source.html === "string" ? source.html : await source.html.text();
+    const assets = source.assets && await Promise.all(source.assets.map(async asset => ({
+      ...asset, data: asset.data instanceof Blob ? await asset.data.arrayBuffer() : asset.data,
+    })));
+    return { ...source, html, assets };
   }
 
   async saveInteractiveSource(source: StoredInteractiveSource): Promise<void> {
     const db = await this.db();
     const tx = db.transaction(STORE_SOURCES, "readwrite");
-    tx.objectStore(STORE_SOURCES).put(source);
+    tx.objectStore(STORE_SOURCES).put({ ...source, ...storyBlobs(source) });
     await txDone(tx);
   }
 

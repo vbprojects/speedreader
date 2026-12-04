@@ -1,4 +1,3 @@
-import { INGESTION_LIMITS } from "../ingestion/limits";
 import {
   FOREIGN_LIBRARY_API,
   ForeignLibraryError,
@@ -245,7 +244,6 @@ export class TwineForeignLibrary implements ForeignLibraryPlugin {
       networkOrigins: [IFDB_ORIGIN],
       manualDownloadOrigins: [IFDB_ORIGIN],
       rateLimit: { maxConcurrent: 1, minIntervalMs: 1_000 },
-      maxResponseBytes: INGESTION_LIMITS.maxFileBytes,
     },
   };
 
@@ -413,7 +411,6 @@ export class TwineForeignLibrary implements ForeignLibraryPlugin {
             url: acquisitionUrl(ref.itemId, mode, offerIndex),
             gateway: { route: "twine" },
             timeoutMs: 120_000,
-            maxResponseBytes: INGESTION_LIMITS.maxFileBytes,
             headers: { Accept: "text/html, application/zip" },
           },
           file: {

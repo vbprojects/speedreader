@@ -21,6 +21,14 @@ test("file limits reject before browser bytes are allocated", async () => {
   assertFileSize(INGESTION_LIMITS.maxFileBytes);
 });
 
+test("the file picker passes large HTML and ZIP candidates to story detection", async () => {
+  for (const [name, type] of [["game.htm", ""], ["game.ZIP", ""], ["release", "text/html"], ["release", "application/zip"]]) {
+    const data = new ArrayBuffer(4);
+    const file = { name, type, size: INGESTION_LIMITS.maxFileBytes + 1, arrayBuffer: async () => data } as File;
+    equal((await fileFromBrowserFile(file)).data, data);
+  }
+});
+
 test("EPUB preflight accepts ordinary archives and rejects extreme expansion ratios", async () => {
   const ordinary = new JSZip();
   ordinary.file("mimetype", "application/epub+zip", { compression: "STORE" });
