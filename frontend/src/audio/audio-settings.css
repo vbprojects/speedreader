@@ -12,7 +12,12 @@
 .audio-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .audio-settings .audio-enable { display: flex; align-items: center; gap: 10px; padding: 12px 0; font-size: 15px; font-weight: 600; border-block: 1px solid var(--audio-border); }
 .audio-enable input { width: 18px; height: 18px; }
-.audio-debug { border-top: 1px solid var(--audio-border); margin-top: 16px; padding-top: 12px; font-size: 13px; }
-.audio-debug summary { cursor: pointer; color: var(--audio-muted); padding: 8px 0; }
+.audio-debug {
+  border: 1px solid var(--audio-border); border-radius: 12px; margin-top: 16px; padding: 0 14px;
+  background: var(--audio-panel); background: color-mix(in srgb, var(--audio-panel) 84%, transparent);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); font-size: 13px;
+}
+.audio-debug[open] { padding-bottom: 12px; }
+.audio-debug summary { cursor: pointer; color: var(--audio-muted); padding: 12px 0; }
 .audio-debug button { margin: 4px; }
 .audio-settings a { color: inherit; text-underline-offset: 3px; font-size: 12px; }

@@ -7,6 +7,7 @@ import { formatBytes, readStorageStatus, requestStoragePersistence, type Storage
 
 export interface PublishedStorageToolsProps {
   sourceHash: string;
+  nativeSave?: boolean;
   getStored: () => Promise<{ revision: string | null; snapshot: unknown }>;
   getLive?: () => Promise<Snapshot>;
   replaceStored: (snapshot: Snapshot, expectedRevision: string | null) => Promise<void>;
@@ -18,7 +19,7 @@ const PAGE_SIZE = 40;
 const emptySelection = (): RecoverySelection => ({ local: new Set(), session: new Set() });
 
 /** Parent freezes the running story before replaceStored and reloads onImported. */
-export function PublishedStorageTools({ sourceHash, getStored, getLive, replaceStored, getBudget, onImported }: PublishedStorageToolsProps) {
+export function PublishedStorageTools({ sourceHash, nativeSave = true, getStored, getLive, replaceStored, getBudget, onImported }: PublishedStorageToolsProps) {
   const [status, setStatus] = useState<StorageStatus>();
   const [budget, setBudget] = useState<Awaited<ReturnType<typeof getBudget>>>();
   const [preview, setPreview] = useState<Preview>();
@@ -63,7 +64,7 @@ export function PublishedStorageTools({ sourceHash, getStored, getLive, replaceS
     setPreview({ candidate, expected, label }); setSelection(allRecoveryEntries(candidate)); setArea("local"); setPage(0);
   }
   const count = picked ? picked.entryCount.local + picked.entryCount.session : 0;
-  return <details style={{ padding: ".4rem .75rem", borderBottom: "1px solid #8885", maxHeight: "55dvh", overflow: "auto" }} onToggle={event => {
+  return <details className="story-tools story-storage story-glass" onToggle={event => {
     if (event.currentTarget.open && !status) void run(refresh);
   }}>
     <summary>Save storage and recovery</summary>
@@ -87,9 +88,9 @@ export function PublishedStorageTools({ sourceHash, getStored, getLive, replaceS
     </section>
     <section aria-label="Save recovery">
       <h2>Export or recover saves</h2>
-      <button disabled={busy} onClick={() => void run(() => exportJournal(true))}>Export SugarCube save</button>{" "}
+      {nativeSave && <button disabled={busy} onClick={() => void run(() => exportJournal(true))}>Export SugarCube save</button>}{" "}
       <button disabled={busy} onClick={() => void run(() => exportJournal(false))}>Export action history</button>
-      <p>Load the .save file in the original SugarCube game. The action history lists recorded inputs and passage changes in order. For a Speedreader backup, export saved data or this session.</p>
+      <p>{nativeSave && "Load the .save file in the original SugarCube game. "}Action history lists recorded inputs and passage changes. Export saved data or this session for a Speedreader backup.</p>
       <button disabled={busy} onClick={() => void run(async () => {
         const saved = await getStored();
         if (!mounted.current) return;
@@ -113,7 +114,7 @@ export function PublishedStorageTools({ sourceHash, getStored, getLive, replaceS
           const current = await getStored(); show(candidate, current.revision, "imported");
         });
       }} /></label>
-      {preview && picked && <section aria-label="Recovery preview" style={{ marginTop: ".75rem", padding: ".5rem", border: "1px solid #8888" }}>
+      {preview && picked && <section aria-label="Recovery preview">
         <h3>Review {preview.label} data</h3>
         <p>{count} entries selected. Local: {formatBytes(picked.logicalBytes.local)}; session: {formatBytes(picked.logicalBytes.session)}.</p>
         <p>Storage entries can depend on one another. Removing an entry may remove save slots, settings, or history. Export the original first; select only entries you intend to keep.</p>

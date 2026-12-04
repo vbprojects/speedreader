@@ -30,10 +30,10 @@ test("Actions is a stable, JSON-safe interactive WordStream", () => {
   );
 
   const interactions = validateInteractions(stream.interactions, stream.words.length);
-  deepStrictEqual(interactions.map((interaction) => interaction.boundary), [0, 16, 34, stream.words.length]);
+  deepStrictEqual(interactions.map((interaction) => interaction.boundary), [0, 16, 34, 47, stream.words.length]);
   deepStrictEqual(
     interactions.map((interaction) => interaction.kind),
-    ["continue", "text-input", "single-choice", "continue"]
+    ["continue", "text-input", "single-choice", "text-input", "continue"]
   );
   ok(interactions.some((interaction) => interaction.kind === "text-input"));
   equal(interactions.find((interaction) => interaction.id === "actions:name")?.editPolicy, "mutable");

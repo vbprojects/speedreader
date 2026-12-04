@@ -8,15 +8,19 @@ The application is written in React and TypeScript, runs as a web/PWA applicatio
 
 ## Reading and recovery
 
-Use **Read a sample**, **Paste text**, **Import file**, or **Find books** to begin. File imports show an excerpt, approximate reading time at the current WPM, and parser warnings before opening. EPUB, PDF, TXT, and saved webpages produce cached text. Open published SugarCube HTML or ZIP stories to play offline. Open the arrow beside **Import file** and choose **Import HTML folder** to load each HTML or HTM file in the selected folder and its subfolders as a separate library title. Cleanup saves a separate static text copy and does not rewrite interactive actions or the original book.
+Use **Read a sample**, **Paste text**, **Import file**, or **Find books** to begin. File imports show an excerpt, approximate reading time at the current WPM, and parser warnings before opening. EPUB, PDF, TXT, and saved webpages produce cached text. Import a published Twine story as HTML or ZIP to play offline. Open the arrow beside **Import file** and choose **Import HTML folder** to load each HTML or HTM file in the selected folder and its subfolders as a separate library title. Cleanup saves a separate static text copy and does not rewrite interactive actions or the original book.
 
-### SugarCube story actions
+### Twine stories and passage actions
 
-Choose **Play published story** to run the SugarCube 2 version shipped by the author. Its macros, story JavaScript, custom elements, widgets, CSS, audio, dialogs, history, and save APIs run together in the story’s own interface. The story runs in a sandboxed frame. External services used by author scripts still depend on network access and browser permissions.
+Speedreader recognizes SugarCube, Harlowe, Chapbook, Snowman, and classic Twine 1 Sugarcane and Jonah publications. Import the published HTML, a ZIP release, or an HTML folder with companion assets. In **Find books**, the **Twine story** filter shows the IFDB catalog.
 
-The library keeps SugarCube’s browser saves, settings, and session storage in IndexedDB for each imported title. SugarCube controls when it creates a history moment and what it restores. A folder import includes companion files alongside its HTML stories. ZIP imports retain the selected story’s path so relative media, stylesheets, and scripts can load offline.
+**Read as wordstream** follows the current passage as the author's engine renders it. At the end of the passage, choose a link or answer a prompt. Open **Actions** at any time to follow a branch, edit a field, toggle an option, or reveal content. The reader supports multiline answers, numeric and range fields, multiple selections, and Harlowe click, hover, and double-click links. Use **Open Twine** for custom widgets or to switch to the published interface mid-passage.
 
-Choose **Read with native actions** for the declarative reader. It supports passage links, story variables, `StoryInit`, `set`, `print`, conditionals, textboxes, buttons, and reveals. This mode has a separate checkpoint and can reopen existing native saves.
+**Play published story** runs the engine shipped with the story in an isolated frame. IndexedDB retains the story's local and session storage under its source hash. Each engine controls which turns and settings it saves. Packaged assets can load offline, and external services still require a connection.
+
+**Story debugger** lets you search passage source and select live outcomes. SugarCube 2 also exposes editable variables, passage jumps, and history navigation. **Save storage and recovery** exports action history and storage backups. Compatible SugarCube runtimes also offer a native save file.
+
+**Read with native actions** is available for declarative SugarCube passages. It supports links, variables, `StoryInit`, assignments, conditionals, buttons, textboxes, numberboxes, textareas, and reveals including `linkprepend`. Native mode keeps a separate checkpoint.
 
 Authors can add a passage action with a custom HTML tag, for example `<open-door data-passage="Hall">Enter the hall</open-door>`. The tag's text or `aria-label` supplies the action label. Application extensions can call `registerStoryElement(tag, factory)` from the SugarCube ingestion module to translate their own elements into continue or text-input actions.
 

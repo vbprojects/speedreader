@@ -1,3 +1,4 @@
+import { isHtmlFile } from "./twine-formats";
 import type { FileInfo, Parser, Word, WordStream } from "./types";
 import { computeMeta } from "./normalize";
 import { assertFileSize, assertIngestionLimit, INGESTION_LIMITS } from "./limits";
@@ -38,11 +39,11 @@ export class TextParser implements Parser {
 export class HtmlTextParser implements Parser {
   readonly format = "html";
   constructor(private parseHtml = (html: string) => new DOMParser().parseFromString(html, "text/html")) {}
-  canParse(file: FileInfo) { return /^(html|htm)$/i.test(file.extension) || file.mimeType === "text/html"; }
+  canParse(file: FileInfo) { return isHtmlFile(file); }
   async parse(file: FileInfo) {
     assertFileSize(file.data.byteLength);
     const document = this.parseHtml(new TextDecoder().decode(file.data));
-    if (document.querySelector("tw-storydata")) throw new Error("This interactive story format is not supported. Choose published SugarCube HTML or paste a passage as text.");
+    if (document.querySelector("tw-storydata")) throw new Error("This interactive story format is not supported. Choose published Twine HTML or paste a passage as text.");
     document.querySelectorAll("script,style,template,noscript,nav,header,footer,aside,form,iframe,object,embed,[hidden],[aria-hidden='true']").forEach((element) => element.remove());
     const root = document.querySelector("article,main,[role='main']") ?? document.body;
     root.querySelectorAll("p,div,section,h1,h2,h3,h4,h5,h6,li,blockquote,br").forEach((element) => {

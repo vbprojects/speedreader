@@ -1,5 +1,5 @@
 // Dependency-free, compiled into the opaque frame alongside storage-protocol.ts.
-// Type-only import erased by transpileModule. The classic wrapper injects p.
+// The parent and the isolated runtime use the same storage protocol.
 import type * as Protocol from "./storage-protocol";
 
 export type BridgeClock = {

@@ -23,7 +23,7 @@ type CatalogMode = "featured" | "search";
 function itemIcon(item: ForeignItem): string {
   if (item.kind === "model") return "AI";
   if (item.kind === "paper") return "Σ";
-  if (item.kind === "application") return "↗";
+  if (item.kind === "application") return "App";
   if (item.kind === "feed") return "≋";
   return "Aa";
 }
@@ -417,7 +417,7 @@ export function ForeignLibraryDialog({
                   <span key={output.type} style={{ padding: "3px 7px", border: `1px solid ${t.border}`, borderRadius: 999, color: t.muted, fontSize: 11 }}>{output.label}</span>
                 ))}
                 {activeManifest.homepage && (
-                  <a href={activeManifest.homepage} target="_blank" rel="external noopener noreferrer" style={{ padding: "3px 7px", color: t.highlight, fontSize: 11 }} onClick={() => searchAbort.current?.abort()}>Visit source ↗</a>
+                  <a href={activeManifest.homepage} target="_blank" rel="external noopener noreferrer" style={{ padding: "3px 7px", color: t.highlight, fontSize: 11 }} onClick={() => searchAbort.current?.abort()}>Visit source</a>
                 )}
               </div>
               </div>

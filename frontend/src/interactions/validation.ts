@@ -1,3 +1,4 @@
+import { isInputField } from "./input-field";
 import {
   INTERACTION_SCHEMA_VERSION,
   type ChoiceInteraction,
@@ -117,6 +118,7 @@ export function validateInteraction(
         optionalString(value.history.suffix, "history.suffix");
         optionalBoolean(value.history.quoteValue, "history.quoteValue");
       }
+      if (value.field !== undefined && !isInputField(value.field)) throw new InteractionValidationError("Unsupported input field");
       validateConstraints(value.constraints);
       return value as unknown as ReaderInteraction;
     case "single-choice":

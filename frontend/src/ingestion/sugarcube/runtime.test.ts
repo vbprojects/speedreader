@@ -80,3 +80,16 @@ test("published and native checkpoints preserve each other across IndexedDB revi
     ...native, passage: "End", revision: "later", published,
   });
 });
+
+test("native numberboxes, multiline inputs and prepended reveals survive replay", () => {
+  const story = { first: "Start", passages: new Map([["Start",
+    '<<numberbox "$n" 2>> <<textarea "$note" "">> <<linkprepend "end">>Count $n: $note <</linkprepend>>']]) };
+  const initial = start(story);
+  const events = [{ id: action(initial, "n"), answer: "6" }, { id: action(initial, "note"), answer: "one\ntwo" },
+    { id: action(initial, "end") }];
+  const turn = events.reduce((current, event) => respond(story, current, event.id, event.answer), initial);
+  assert.equal(turn.variables.$n, 6);
+  assert.ok(turn.parts.join("").endsWith("Count 6: one\ntwo end"));
+  assert.deepEqual(restore(story, "hash", checkpoint("hash", turn, events, "saved")).turn, turn);
+  assert.throws(() => respond(story, initial, events[0].id, "NaN"), /finite number/);
+});

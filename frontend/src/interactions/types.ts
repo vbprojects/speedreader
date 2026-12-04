@@ -41,6 +41,7 @@ export interface TextInputInteraction extends InteractionBase {
   label: string;
   placeholder?: string;
   defaultValue?: string;
+  field?: import("./input-field").InputField;
   constraints?: InteractionConstraints;
   submitLabel?: string;
   history?: ValueHistoryPresentation;

@@ -1,3 +1,5 @@
+import { detectTwineDocument } from "./sugarcube/detect";
+import { InvalidTwineStoryError, type HtmlDocumentParser } from "./sugarcube/types";
 import JSZip from "jszip";
 import { assertFileSize, assertIngestionLimit, INGESTION_LIMITS } from "./limits";
 import type { FileInfo } from "./types";
@@ -48,12 +50,6 @@ function candidateScore(name: string): number {
   return 2 + name.split("/").length;
 }
 
-function looksLikePublishedSugarCube(html: string): boolean {
-  return (/<tw-storydata\b[^>]*\bformat\s*=\s*["']SugarCube["']/iu.test(html)
-    || /<div\b[^>]*\bid\s*=\s*["']store-area["']/iu.test(html))
-    && /<script\b[^>]*\bid\s*=\s*["']script-sugarcube["']/iu.test(html);
-}
-
 export function assetMimeType(name: string): string {
   const extension = name.split(".").pop()?.toLowerCase();
   return ({
@@ -80,8 +76,8 @@ function exactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-/** Extract one unambiguous SugarCube document and retain its bounded package assets. */
-export async function extractTwinePackage(file: FileInfo): Promise<ExtractedTwinePackage | null> {
+/** Extract one unambiguous Twine document and retain its bounded package assets. */
+export async function extractTwinePackage(file: FileInfo, parseHtml?: HtmlDocumentParser): Promise<ExtractedTwinePackage | null> {
   if (!isZipCandidate(file)) return null;
   assertFileSize(file.data.byteLength);
   let archive: JSZip;
@@ -112,6 +108,7 @@ export async function extractTwinePackage(file: FileInfo): Promise<ExtractedTwin
   if (candidates.length === 0) throw new InvalidTwineArchiveError("The ZIP archive does not contain an HTML story.");
   candidates.sort((left, right) => left.score - right.score || left.name.localeCompare(right.name));
   const valid: Array<{ entry: ZipEntryWithSizes; file: FileInfo; score: number }> = [];
+  let invalid: InvalidTwineStoryError | undefined;
   for (const candidate of candidates) {
     let bytes: Uint8Array;
     let html: string;
@@ -121,7 +118,14 @@ export async function extractTwinePackage(file: FileInfo): Promise<ExtractedTwin
     } catch {
       continue;
     }
-    if (!looksLikePublishedSugarCube(html)) continue;
+    if (!/<tw-storydata\b|\btiddler\s*=/i.test(html)) continue;
+    try {
+      if (!detectTwineDocument(html, parseHtml)) continue;
+    } catch (error) {
+      if (!(error instanceof InvalidTwineStoryError)) throw error;
+      invalid ??= error;
+      continue;
+    }
     const parts = candidate.name.split("/");
     const name = parts[parts.length - 1] || "story.html";
     valid.push({
@@ -130,9 +134,9 @@ export async function extractTwinePackage(file: FileInfo): Promise<ExtractedTwin
       file: { name, extension: name.toLowerCase().endsWith(".htm") ? "htm" : "html", mimeType: "text/html", data: exactArrayBuffer(bytes) },
     });
   }
-  if (valid.length === 0) throw new InvalidTwineArchiveError("The ZIP archive does not contain a published SugarCube story.");
+  if (valid.length === 0) throw new InvalidTwineArchiveError(invalid?.message ?? "The ZIP archive does not contain a supported published Twine story.");
   if (valid.length > 1 && valid[0].score === valid[1].score) {
-    throw new InvalidTwineArchiveError("The ZIP archive contains multiple possible SugarCube stories. Import the intended HTML file directly.");
+    throw new InvalidTwineArchiveError("The ZIP archive contains multiple possible Twine stories. Import the intended HTML file directly.");
   }
   const selected = valid[0];
   let assetBytes = 0;

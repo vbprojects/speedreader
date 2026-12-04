@@ -1329,23 +1329,23 @@ export function SpeedReader({ layouts, pauseRequest, audio, stream, pacing, conf
                   <button
                     onClick={() => seek(-1)}
                     aria-label="Previous word"
-                    style={{ fontSize: 22, padding: "8px 16px", minWidth: 56 }}
+                    style={{ fontSize: 14, padding: "8px 16px", minWidth: 56 }}
                   >
-                    ◀
+                    Previous
                   </button>
                   <button
                     onClick={toggle}
                     aria-label={running ? "Pause" : "Play"}
-                    style={{ fontSize: 22, padding: "8px 20px", minWidth: 72 }}
+                    style={{ fontSize: 14, padding: "8px 20px", minWidth: 72 }}
                   >
-                    {running ? "⏸" : "▶"}
+                    {running ? "Pause" : "Play"}
                   </button>
                   <button
                     onClick={() => seek(1)}
                     aria-label="Next word"
-                    style={{ fontSize: 22, padding: "8px 16px", minWidth: 56 }}
+                    style={{ fontSize: 14, padding: "8px 16px", minWidth: 56 }}
                   >
-                    ▶
+                    Next
                   </button>
                 </div>
                 {/* Full-width scrub bar */}
@@ -1396,8 +1396,8 @@ export function SpeedReader({ layouts, pauseRequest, audio, stream, pacing, conf
                 }}
               >
                 <button onClick={toggle} style={{ minWidth: 70 }}>{running ? "Pause" : "Play"}</button>
-                <button aria-label="Previous word" onClick={() => seek(-1)}>◀</button>
-                <button aria-label="Next word" onClick={() => seek(1)}>▶</button>
+                <button aria-label="Previous word" onClick={() => seek(-1)}>Previous</button>
+                <button aria-label="Next word" onClick={() => seek(1)}>Next</button>
                 <SeekBar
                   value={frame.index}
                   max={stream.words.length - 1}
@@ -1438,7 +1438,6 @@ export function SpeedReader({ layouts, pauseRequest, audio, stream, pacing, conf
                   }}
                 >
                   <span>word {frame.index + 1} / {stream.words.length} ({Math.round(progress * 100)}%)</span>
-                  <span style={{ fontSize: 10 }}>✎</span>
                 </button>
               </div>
             )}

@@ -20,6 +20,7 @@ export type ForeignOutputType =
   | "pdf"
   | "json"
   | "sugarcube"
+  | "twine"
   | `x-${string}`;
 
 export interface ForeignLibraryOutput {

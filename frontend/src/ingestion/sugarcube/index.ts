@@ -1,14 +1,14 @@
-export { detectSugarCubeDocument, detectSugarCubeSource } from "./detect";
+export { detectTwineDocument, detectTwineSource, detectSugarCubeDocument, detectSugarCubeSource } from "./detect";
 export {
-  InvalidSugarCubeStoryError,
+  InvalidSugarCubeStoryError, InvalidTwineStoryError,
   SUGARCUBE_EXECUTABLE_WARNING,
   SUGARCUBE_RUNTIME_FORMAT,
   SUGARCUBE_SOURCE_SCHEMA_VERSION,
 } from "./types";
 export type {
-  DetectedSugarCubeSource,
+  DetectedSugarCubeSource, DetectedTwineSource, TwineStoryMetadata, TwineSourceInput,
   HtmlDocumentParser,
-  StoredSugarCubeSource,
+  StoredSugarCubeSource, StoredTwineSource,
   SugarCubeReaderState,
   SugarCubeSourceInput,
   SugarCubeStoryMetadata,

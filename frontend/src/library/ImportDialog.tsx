@@ -4,6 +4,8 @@ import type { Theme } from "../settings/types";
 import { themeTokens } from "../settings/themes";
 import { availability, readingMinutes, streamText } from "./reading-info";
 
+import { engineForFormat } from "../ingestion/twine-formats";
+
 interface Props {
   result?: ImportResult;
   theme: Theme;
@@ -30,7 +32,7 @@ export function ImportDialog({ result, theme, wpm, busy, onClose, onRead, onSave
   const confirmDiscard = () => !editing || (text === original && title === (result?.book.title ?? "Pasted text"))
     || window.confirm("Discard your unsaved text changes?");
   const close = () => { if (!busy && confirmDiscard()) onClose(); };
-  const interactive = result?.book.format === "sugarcube-2-runtime";
+  const interactive = engineForFormat(result?.book.format);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 

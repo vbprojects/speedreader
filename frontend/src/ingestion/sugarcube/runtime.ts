@@ -9,7 +9,7 @@ type Action = (ContinueInteraction | TextInputInteraction) & {
   setter?: string;
   variable?: string;
   reveal?: string;
-  retainLabel?: boolean;
+  retainLabel?: "before" | "after";
 };
 export type Part = string | Action;
 export interface Turn {
@@ -28,11 +28,14 @@ export function readStory(source: StoredSugarCubeSource): Story {
   const doc = new DOMParser().parseFromString(source.html, "text/html");
   const passages = new Map<string, string>();
   let first = "";
-  for (const element of doc.querySelectorAll("tw-storydata > tw-passagedata")) {
-    const name = element.getAttribute("name");
+  const classic = !doc.querySelector("tw-storydata");
+  const selector = classic ? "#store-area > [tiddler], #storeArea > [tiddler]" : "tw-storydata > tw-passagedata";
+  for (const element of doc.querySelectorAll(selector)) {
+    const name = element.getAttribute(classic ? "tiddler" : "name");
     if (!name || passages.has(name)) throw new Error("Missing or duplicate passage name.");
-    passages.set(name, element.textContent ?? "");
-    if (element.getAttribute("pid") === source.story.startNode) first = name;
+    const text = element.textContent ?? "";
+    passages.set(name, classic ? text.replace(/\\([nts])/g, (_, code: string) => code === "n" ? "\n" : code === "t" ? "\t" : "\\") : text);
+    if ((classic ? name : element.getAttribute("pid")) === source.story.startNode) first = name;
   }
   if (!first) throw new Error("Story start passage is missing.");
   return { first, passages };
@@ -61,7 +64,7 @@ function render(source: string, turn: Turn): Part[] {
   const prose = (raw: string) => {
     if (raw && visible()) parts.push(raw.replace(/\$\w+/g, name => String(turn.variables[name] ?? "")));
   };
-  const tokens = /<<(?<control>linkappend|linkreplace|link|button)\s+"(?<label>[^"]*)"(?:\s+"(?<destination>[^"]+)")?\s*>>(?<body>[\s\S]*?)<<\/\k<control>>>|<<(?<macro>[\s\S]+?)>>|\[\[(?<link>[^\]]+)(?:\]\[(?<setter>[^\]]+))?\]\]|<(?<tag>[a-z][\w.-]*-[\w.-]+)\b[^>]*>[\s\S]*?<\/\k<tag>>/gi;
+  const tokens = /<<(?<control>linkappend|linkprepend|linkreplace|link|button)\s+"(?<label>[^"]*)"(?:\s+"(?<destination>[^"]+)")?\s*>>(?<body>[\s\S]*?)<<\/\k<control>>>|<<(?<macro>[\s\S]+?)>>|\[\[(?<link>[^\]]+)(?:\]\[(?<setter>[^\]]+))?\]\]|<(?<tag>[a-z][\w.-]*-[\w.-]+)\b[^>]*>[\s\S]*?<\/\k<tag>>/gi;
   let offset = 0;
   for (const match of source.matchAll(tokens)) {
     prose(source.slice(offset, match.index));
@@ -86,7 +89,7 @@ function render(source: string, turn: Turn): Part[] {
       else branches.pop();
     } else if (!visible()) continue;
     else if (control) {
-      parts.push({ ...base, kind: "continue", label, target: destination, reveal: body, retainLabel: control === "linkappend" });
+      parts.push({ ...base, kind: "continue", label, target: destination, reveal: body, retainLabel: control === "linkappend" ? "before" : control === "linkprepend" ? "after" : undefined });
     }
     else if (link) {
       const [a, b] = link.split(/->|<-|\|/);
@@ -97,10 +100,15 @@ function render(source: string, turn: Turn): Part[] {
     } else if (macro.startsWith("set ")) assign(macro.slice(4), turn.variables);
     else if (/^(=|print )/.test(macro)) parts.push(String(value(macro.replace(/^(=|print )/, ""), turn.variables)));
     else {
-      const input = /^textbox\s+"(\$\w+)"\s+"([^"]*)"(?:\s+"([^"]+)")?(?:\s+autofocus)?$/.exec(macro);
+      const input = /^(textbox|numberbox|textarea)\s+"(\$\w+)"\s+(?:"([^"]*)"|(-?\d+(?:\.\d+)?))(?:\s+"([^"]+)")?(?:\s+autofocus)?$/.exec(macro);
       if (!input) throw new Error("Unsupported SugarCube macro: " + macro);
-      turn.variables[input[1]] = input[2];
-      parts.push({ ...base, kind: "text-input", variable: input[1], defaultValue: input[2], label: input[1].slice(1), target: input[3] });
+      const [, kind, variable, quoted, numeric, target] = input;
+      const initial = quoted ?? numeric;
+      const type = kind === "numberbox" ? "number" : kind === "textarea" ? "textarea" : "text";
+      if (type === "number" && !Number.isFinite(Number(initial))) throw new Error("Invalid numberbox default.");
+      turn.variables[variable] = type === "number" ? Number(initial) : initial;
+      parts.push({ ...base, kind: "text-input", field: { type, ...(type === "number" && { step: "any" }) },
+        variable, defaultValue: initial, label: variable.slice(1), target });
     }
   }
   if (branches.length) throw new Error("Unclosed SugarCube conditional.");
@@ -127,11 +135,16 @@ export function respond(story: Story, current: Turn, id: string, answer?: string
   const index = turn.parts.findIndex(part => typeof part !== "string" && part.id === id);
   const action = turn.parts[index];
   if (!action || typeof action === "string") throw new Error("Unknown story action.");
-  if (action.variable) turn.variables[action.variable] = answer ?? "";
+  if (action.variable) {
+    const numeric = action.kind === "text-input" && action.field?.type === "number";
+    if (numeric && !Number.isFinite(Number(answer))) throw new Error("Enter a finite number.");
+    turn.variables[action.variable] = numeric ? Number(answer) : answer ?? "";
+  }
   if (action.setter) assign(action.setter, turn.variables);
   const replacement = action.reveal === undefined ? [answer ?? ""] : render(action.reveal, turn);
   if (action.target) return enter(story, action.target, turn.variables);
-  if (action.retainLabel) replacement.unshift(action.label ?? "");
+  if (action.retainLabel === "before") replacement.unshift(action.label ?? "");
+  if (action.retainLabel === "after") replacement.push(action.label ?? "");
   turn.parts.splice(index, 1, ...replacement);
   return turn;
 }

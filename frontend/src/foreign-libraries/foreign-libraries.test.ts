@@ -77,7 +77,7 @@ test("library browser exposes built-in output filters and filters manifest lists
   };
   const manifests = [TEST_MANIFEST, htmlManifest, customManifest];
   deepStrictEqual(foreignOutputFilters(manifests).map((filter) => filter.label), [
-    "EPUB", "HTML", "PDF", "JSON response", "SugarCube", "Markdown",
+    "EPUB", "HTML", "PDF", "JSON response", "Twine story", "Markdown",
   ]);
   deepStrictEqual(filterForeignLibraries(manifests, "html").map((manifest) => manifest.id), [htmlManifest.id]);
   deepStrictEqual(filterForeignLibraries(manifests, "pdf"), []);
@@ -271,7 +271,7 @@ test("Twine adapter lazily resolves one cached IFDB detail and offers automatic 
   equal(new URL(requests[1].url).pathname, "/viewgame");
   equal(item.ref.revision, "7");
   equal(item.offers.length, 2);
-  equal(item.offers[0].outputType, "sugarcube");
+  equal(item.offers[0].outputType, "twine");
   equal(item.offers[0].extension, "zip");
   const plan = await session.planImport(item.ref, item.offers[0].id);
   equal(plan.kind, "download");

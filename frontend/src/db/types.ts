@@ -9,7 +9,7 @@ import type { HtmlPresentation } from "../presentation/types";
 import type { EngineTrigger } from "../engine-events/types";
 import type { ReaderEngineEvent } from "../engine-events/types";
 import type { ReaderSettings } from "../settings/types";
-import type { StoredSugarCubeSource } from "../ingestion/sugarcube/types";
+import type { StoredTwineSource } from "../ingestion/sugarcube/types";
 import type { ForeignProvenance } from "../foreign-libraries/types";
 
 /** A cover image stored with a book (browser-safe Blob). */
@@ -79,7 +79,7 @@ export interface StoredStream {
 }
 
 /** Executable interactive source kept separately from derived reader data. */
-export type StoredInteractiveSource = StoredSugarCubeSource;
+export type StoredInteractiveSource = StoredTwineSource;
 
 /**
  * The db interface. All methods async. Adapters implement this contract so
@@ -126,7 +126,7 @@ export interface Db {
     }
   ): Promise<WordStream>;
 
-  // ---- Published SugarCube saves (optional for non-browser/test adapters) ----
+  // ---- Published Twine saves (optional for non-browser/test adapters) ----
   loadPublishedStorage?(bookId: string, sourceHash: string): Promise<import("../ingestion/sugarcube/storage-protocol").LoadedPublished>;
   commitPublishedStorage?(bookId: string, batch: import("../ingestion/sugarcube/storage-protocol").PublishedCommit): Promise<void>;
   getPublishedStorageUsage?(): Promise<import("./published-storage").PublishedStorageUsage>;

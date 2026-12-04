@@ -9,8 +9,8 @@ import type { GlobalSettings } from "../settings/types";
 export function passageFlow(passage: PassageSnapshot) {
   const stream = passage.text.trim() ? textToStream(passage.text, "Current passage") : undefined;
   const base = { schemaVersion: 1 as const, boundary: stream?.words.length ?? 0 };
-  const actions: ReaderInteraction[] = passage.controls.filter(c => c.value !== undefined)
-    .map(c => ({ ...base, kind: "text-input", id: c.id, label: c.label, defaultValue: c.value }));
+  const actions: ReaderInteraction[] = passage.controls.filter(c => c.value !== undefined && !c.answered)
+    .map(c => ({ ...base, kind: "text-input", id: c.id, label: c.label, defaultValue: c.value, field: c.field }));
   const choices = passage.controls.filter(c => c.value === undefined);
   if (choices.length === 1) actions.push({ ...base, kind: "continue", ...choices[0] });
   if (choices.length > 1) actions.push({ ...base, kind: "single-choice", id: "choices", options: choices });
@@ -39,5 +39,5 @@ export function StoryWordStream({ passage, settings, submit, initialIndex, posit
       try { await submit(response); }
       catch (cause) { setError(String(cause)); }
       finally { pending.current = false; setBusy(false); }
-    }} /> : <p>This passage has no readable text or actions. Open Twine to interact with it.</p>;
+    }} /> : <p>{passage.controls.length ? "Use Actions to review your answers." : "This passage has no readable text or actions. Open Twine to interact with it."}</p>;
 }

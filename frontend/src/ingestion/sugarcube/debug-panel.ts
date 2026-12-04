@@ -3,7 +3,7 @@
 import type { PassageSnapshot } from "./story-actions";
 
 interface Passage { name?: string; title?: string; text: string }
-interface Runtime {
+export interface DebugRuntime {
   State: { variables: Record<string, unknown>; temporary: Record<string, unknown>; passage: string; length: number; size: number };
   Story: { filter?(predicate: () => boolean): Passage[]; lookupWith(predicate: () => boolean): Passage[] };
   Engine: { play(title: string): void; backward(): boolean; forward(): boolean };
@@ -31,36 +31,38 @@ export function inspectVariable(value: unknown) {
   return { editable: false, text: Object.prototype.toString.call(value) };
 }
 
-export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => PassageSnapshot | undefined,
+export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, snapshot: () => PassageSnapshot | undefined,
   choose: (revision: number, id: string) => boolean,
-  record: (kind: string, label: string, action: () => void, value?: string) => void, closed: () => void) {
+  record: (kind: string, label: string, action: () => void, value?: string) => void, closed: () => void,
+  options?: { css: string; palette: Record<string, string>; passages: () => Passage[] }) {
   const host = doc.createElement("div");
   const root = host.attachShadow({ mode: "open" });
-  root.innerHTML = `<style>
-    dialog{width:min(52rem,90vw);max-height:85vh;overflow:auto;box-sizing:border-box;padding:1.2rem;border:1px solid GrayText;
-      border-radius:.6rem;background:Canvas;color:CanvasText;font:16px/1.4 system-ui;color-scheme:light dark}
-    dialog::backdrop{background:#0009} header{display:flex;align-items:center;justify-content:space-between}
-    h2,h3{margin:.4rem 0} label{display:block;margin:.5rem 0} input,select,textarea{display:block;width:100%;box-sizing:border-box}
-    textarea,pre{font: .9rem/1.4 monospace} pre{white-space:pre-wrap;max-height:12rem;overflow:auto}
-    button,input,select,textarea{font-size:1rem} button{cursor:pointer;padding:.3rem .65rem}
-    section{margin:1rem 0} #outcomes{display:flex;flex-wrap:wrap;gap:.4rem} output{display:block}
-  </style><dialog aria-labelledby="heading"><header><h2 id="heading">Story debugger</h2><button id="close">Close</button></header>
+  const style = doc.createElement("style");
+  style.textContent = options?.css ?? "";
+  root.innerHTML = `<dialog class="story-debugger story-tools story-glass" aria-labelledby="heading">
+  <header><h2 id="heading">Story debugger</h2><button id="close">Close</button></header>
   <nav aria-label="Passage history"><button id="back">Back</button> <button id="forward">Forward</button></nav>
-  <section><h3>Variables</h3><label>Search names or values<input type="search" id="query"></label>
+  <section id="state"><h3>Variables</h3><label>Search names or values<input type="search" id="query"></label>
   <label>Story and temporary variables<select id="variables"></select></label>
   <label>Value (JSON)<textarea id="value" rows="3"></textarea></label><button id="apply">Apply value</button></section>
   <section><h3>Passages</h3><label>Search titles or passage text<input type="search" id="search"></label>
   <label>Matching passages<select id="passages"></select></label>
   <details><summary>Passage source</summary><pre></pre></details><button id="enter">Enter selected passage</button></section>
-  <section><h3 id="current"></h3><div id="outcomes"></div></section><output role="status"></output></dialog>`;
+  <section><h3 id="current"></h3><div id="outcomes" class="story-buttons"></div></section><output role="status"></output></dialog>`;
+  root.prepend(style);
   doc.body.append(host);
   const element = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
   const dialog = element<HTMLDialogElement>("dialog");
+  for (const [key, value] of Object.entries(options?.palette ?? {})) {
+    if (key === "colorScheme") dialog.style.colorScheme = value;
+    else dialog.style.setProperty(key, value);
+  }
+  for (const selector of ["nav", "#state", "#enter"]) element(selector).hidden = !game;
   const variables = element<HTMLSelectElement>("#variables"), editor = element<HTMLTextAreaElement>("#value");
   const passages = element<HTMLSelectElement>("#passages"), status = element("output");
   let original = "", editedTurn = -1;
   let catalog: { name: string; text: string }[] = [];
-  const bag = (name: string) => name.startsWith("$") ? game.State.variables : game.State.temporary;
+  const bag = (name: string) => name.startsWith("$") ? (game?.State.variables ?? {}) : (game?.State.temporary ?? {});
   function option(select: HTMLSelectElement, value: string, text: string) {
     const item = doc.createElement("option");
     item.value = value; item.textContent = text; select.append(item);
@@ -74,6 +76,7 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
     element<HTMLButtonElement>("#apply").disabled = !result.editable;
   }
   function listVariables() {
+    if (!game) return;
     const keep = variables.value;
     const query = element<HTMLInputElement>("#query").value.trim().toLowerCase();
     variables.replaceChildren();
@@ -93,7 +96,7 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
   }
   function search() {
     const query = element<HTMLInputElement>("#search").value.trim().toLowerCase();
-    const keep = passages.value || game.State.passage;
+    const keep = passages.value || game?.State.passage || snapshot()?.name || "";
     passages.replaceChildren();
     for (const p of catalog) if (p.name.toLowerCase().includes(query) || p.text.toLowerCase().includes(query)) option(passages, p.name, p.name);
     if (Array.from(passages.options).some(o => o.value === keep)) passages.value = keep;
@@ -105,9 +108,12 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
   }
   function refresh() {
     if (!dialog.open) return;
-    element<HTMLButtonElement>("#back").disabled = game.State.length <= 1;
-    element<HTMLButtonElement>("#forward").disabled = game.State.length >= game.State.size;
-    element("#current").textContent = "Outcomes in " + game.State.passage;
+    if (game) {
+      element<HTMLButtonElement>("#back").disabled = game.State.length <= 1;
+      element<HTMLButtonElement>("#forward").disabled = game.State.length >= game.State.size;
+    }
+    const name = game?.State.passage ?? snapshot()?.name;
+    element("#current").textContent = name ? "Outcomes in " + name : "Current outcomes";
     const list = element("#outcomes"), page = snapshot();
     list.replaceChildren();
     for (const c of page?.controls ?? []) {
@@ -137,7 +143,7 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
   function navigateHistory(direction: "backward" | "forward") {
     attempt(() => {
       record("debug-history", direction, () => {
-        if (!game.Engine[direction]()) throw new Error("That history turn is no longer available.");
+        if (!game?.Engine[direction]()) throw new Error("That history turn is no longer available.");
       });
       listVariables();
       refresh();
@@ -147,7 +153,7 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
   element("#forward").onclick = () => navigateHistory("forward");
   element("#enter").onclick = () => attempt(() => {
     const name = passages.value;
-    if (!name) return;
+    if (!game || !name) return;
     record("debug-passage", name, () => game.Engine.play(name));
     listVariables(); refresh();
   });
@@ -159,10 +165,10 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
   dialog.onclose = closed;
   for (const type of ["keydown", "keyup", "click", "change"]) root.addEventListener(type, event => event.stopPropagation());
   return { host, refresh, close: () => dialog.close(), open() {
-    catalog = (game.Story.filter?.(() => true) ?? game.Story.lookupWith(() => true))
+    catalog = (game ? game.Story.filter?.(() => true) ?? game.Story.lookupWith(() => true) : options?.passages() ?? [])
       .map(p => ({ name: (p.name ?? p.title)!, text: p.text })).sort((a,b) => a.name.localeCompare(b.name));
     dialog.showModal();
     status.textContent = "";
-    listVariables(); search(); refresh(); element("#query").focus();
+    listVariables(); search(); refresh(); element(game ? "#query" : "#search").focus();
   } };
 }

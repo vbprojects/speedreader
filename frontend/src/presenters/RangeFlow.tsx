@@ -31,7 +31,7 @@ export function RangeFlow({ nodes, layouts = [], render }: {
       return <article key={layout.id} className="presenter-post">
         <header>{layout.reposter && <span>{layout.reposter} reposted</span>}<strong>{layout.author ?? "Bluesky post"}</strong>
           {layout.timestamp && Number.isFinite(Date.parse(layout.timestamp)) && <time dateTime={layout.timestamp}>{new Date(layout.timestamp).toLocaleString()}</time>}
-          {url && <a href={url} target="_blank" rel="noopener noreferrer">View post ↗</a>}
+          {url && <a href={url} target="_blank" rel="noopener noreferrer">View post</a>}
         </header><div>{content}</div>
       </article>;
     }

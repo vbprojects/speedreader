@@ -2,7 +2,8 @@ import { deepStrictEqual, equal, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import type { FileInfo } from "../types";
-import { detectSugarCubeDocument, detectSugarCubeSource } from "./detect";
+import { TWINE_FORMATS } from "../twine-formats";
+import { detectSugarCubeDocument, detectSugarCubeSource, detectTwineDocument, detectTwineSource } from "./detect";
 import { InvalidSugarCubeStoryError, SUGARCUBE_EXECUTABLE_WARNING } from "./types";
 
 const HASH = "a".repeat(64);
@@ -68,4 +69,31 @@ test("published Twine 1 SugarCube stories use tiddlers and have no IFID", () => 
   const html = '<div id="store-area"><div tiddler="StoryTitle">Island</div><div tiddler="Start">Welcome</div></div><script id="script-sugarcube"></script>';
   equal(detectSugarCubeDocument(html, parseHtml)?.title, "Island");
   equal(detectSugarCubeDocument(html, parseHtml)?.ifid, "");
+});
+
+test("identifies Twine 2 publications and separates author scripts from playable runtimes", () => {
+  for (const engine of ["Harlowe", "Chapbook", "Snowman"] as const) {
+    const data = `<tw-storydata name="Story" format="${engine.toUpperCase()}" startnode="1">
+      <script type="text/twine-javascript">window.started = true</script><tw-passagedata pid="1" name="Start">Begin</tw-passagedata>
+      </tw-storydata>`;
+    throws(() => detectTwineDocument(data, parseHtml), /bundled runtime/);
+    const html = data + '<script type="module" src="engine.js"></script>';
+    const detected = detectTwineSource({ file: file(html), sourceHash: HASH, parseHtml });
+    equal(detected?.source.format, TWINE_FORMATS[engine]);
+    equal(detected?.source.story.ifid, "");
+    equal(detected?.source.html, html);
+  }
+  equal(detectTwineDocument('<tw-storydata format="Paperthin"></tw-storydata>', parseHtml), null);
+  const older = '<tw-storydata name="Old story" startnode="1"></tw-storydata><script data-main="harlowe">/* engine */</script>';
+  equal(detectTwineDocument(older, parseHtml)?.format, TWINE_FORMATS.Harlowe);
+});
+
+test("recognizes classic Sugarcane and Jonah tiddlers without claiming unrelated HTML stores", () => {
+  const store = '<div id="storeArea"><div tiddler="StoryTitle">North</div><div tiddler="Start">Snow falls.</div></div>';
+  for (const engine of ["Sugarcane", "Jonah"] as const) {
+    const detected = detectTwineDocument(`<title>${engine}</title><script title="engine">/* bundled */</script>${store}`, parseHtml);
+    equal(detected?.format, TWINE_FORMATS[engine]);
+    equal(detected?.story.title, "North");
+  }
+  equal(detectTwineDocument("<title>Notes</title>" + store, parseHtml), null);
 });

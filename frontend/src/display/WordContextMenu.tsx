@@ -124,7 +124,6 @@ export function WordContextMenu({
         onMouseEnter={(e) => (e.currentTarget.style.background = t.hover)}
         onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
       >
-        <span>📍</span>
         <span>Set Position Here</span>
       </button>
 
@@ -152,7 +151,6 @@ export function WordContextMenu({
         onMouseEnter={(e) => (e.currentTarget.style.background = t.hover)}
         onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
       >
-        <span>⚡</span>
         <span>Jump & Resume</span>
       </button>
     </div>

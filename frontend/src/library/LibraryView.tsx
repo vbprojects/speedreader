@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Book, ReaderState } from "../db/types";
 import { JETSTREAM_FORMAT } from "../ingestion/jetstream";
 import type { GlobalSettings, ReaderSettings, Theme } from "../settings/types";
+import { engineForFormat } from "../ingestion/twine-formats";
 import { themeTokens } from "../settings/themes";
 import { SettingsModal } from "../settings/SettingsModal";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
@@ -185,7 +186,7 @@ export function LibraryView({
     flex: 1,
     minWidth: 180,
     maxWidth: 400,
-    padding: "8px 14px 8px 34px",
+    padding: "8px 36px 8px 14px",
     borderRadius: 12,
     border: `1px solid ${t.border}`,
     background: `${t.bg}88`,
@@ -239,40 +240,10 @@ export function LibraryView({
     >
       {/* Glassmorphic Header */}
       <header style={glassHeaderStyle}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: `linear-gradient(135deg, ${t.highlight}, ${t.highlight}bb)`,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: t.highlightFg,
-              fontSize: 18,
-              fontWeight: 800,
-              boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
-            }}
-          >
-            ⚡
-          </div>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: "-0.02em" }}>Library</h1>
-        </div>
+        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 650, letterSpacing: "-0.035em" }}>Library</h1>
 
         {/* Search Bar with Glassmorphic styling */}
         <div style={{ position: "relative", display: "flex", alignItems: "center", flex: 1, justifyContent: "center", maxWidth: 440 }}>
-          <span
-            style={{
-              position: "absolute",
-              left: 12,
-              color: t.muted,
-              fontSize: 14,
-              pointerEvents: "none",
-            }}
-          >
-            🔍
-          </span>
           <input
             type="text"
             aria-label="Search titles or authors"
@@ -311,8 +282,7 @@ export function LibraryView({
               style={glassButtonStyle}
               title="Global Settings"
             >
-              <span>⚙️</span>
-              <span className="hide-on-mobile">Settings</span>
+              Settings
             </button>
           )}
 
@@ -326,7 +296,6 @@ export function LibraryView({
             }}>
             <button onClick={() => { setImportOptionsOpen(false); onImport(); }} disabled={importing}
               style={{ ...glassButtonStyle, borderRadius: onFolder ? "10px 0 0 10px" : 10 }}>
-              <span aria-hidden="true">➕</span>
               <span>{importing ? "Importing…" : "Import file"}</span>
             </button>
             {onFolder && <>
@@ -343,7 +312,6 @@ export function LibraryView({
           </div>
           {onBrowseForeign && (
             <button onClick={onBrowseForeign} disabled={importing} style={primaryButtonStyle}>
-              <span aria-hidden="true">⌕</span>
               <span>Find books</span>
             </button>
           )}
@@ -396,7 +364,7 @@ export function LibraryView({
       <main style={{ padding: "28px 24px" }}>
         {!loading && continueBook && <section className="continue-card" style={{ background: t.panel, borderColor: t.border }} aria-label="Continue reading">
           <div><strong>Continue reading</strong><h2>{continueBook.title}</h2>
-            <p>{continueBook.wordCount ? `Word ${Math.min((continueState?.position ?? 0) + 1, continueBook.wordCount).toLocaleString()} of ${continueBook.wordCount.toLocaleString()}` : "Waiting for content"}
+            <p>{continueBook.wordCount ? `Word ${Math.min((continueState?.position ?? 0) + 1, continueBook.wordCount).toLocaleString()} of ${continueBook.wordCount.toLocaleString()}` : engineForFormat(continueBook.format) ?? "Waiting for content"}
               {" · "}{({ rsvp: "Single word", "read-along": "Read-along", context: "Moving context" })[continueState?.settings.viewMode ?? settings?.viewMode ?? "rsvp"]}</p>
           </div>
           <button disabled={importing} onClick={() => onOpen(continueBook.id)}>Continue reading</button>
@@ -423,7 +391,6 @@ export function LibraryView({
         </div>}
         {loading ? (
           <div style={{ color: t.muted, padding: 60, textAlign: "center", fontSize: 15 }}>
-            <div style={{ fontSize: 28, marginBottom: 12 }}>⏳</div>
             Loading library…
           </div>
         ) : books.length === 0 ? (
@@ -441,7 +408,6 @@ export function LibraryView({
               boxShadow: "0 8px 32px rgba(0,0,0,0.06)",
             }}
           >
-            <div style={{ fontSize: 48, marginBottom: 16 }}>📚</div>
             <h2 style={{ fontSize: 20, margin: "0 0 8px", fontWeight: 700 }}>Your library is empty</h2>
             <p style={{ fontSize: 14, margin: "0 0 24px", color: t.muted, lineHeight: 1.5 }}>
               Import an EPUB, PDF, saved webpage or text file to start reading.
@@ -473,7 +439,6 @@ export function LibraryView({
               margin: "30px auto",
             }}
           >
-            <div style={{ fontSize: 32, marginBottom: 8 }}>🔍</div>
             <div style={{ fontSize: 16, fontWeight: 600, color: t.fg, marginBottom: 4 }}>No matching books</div>
             <div style={{ fontSize: 13 }}>No books found matching &ldquo;{searchQuery}&rdquo;</div>
             <button onClick={() => setSearchQuery("")}>Clear search</button>
@@ -601,7 +566,7 @@ function BookTile({ book, theme, progress, onContextMenu, onPointerDown, onPoint
         backdropFilter: "blur(16px) saturate(1.2)",
         WebkitBackdropFilter: "blur(16px) saturate(1.2)",
         boxShadow: "0 6px 20px rgba(0,0,0,0.06), inset 0 1px 1px rgba(255,255,255,0.15)",
-        transition: "all 0.2s cubic-bezier(0.16, 1, 0.3, 1)",
+        transition: "border-color 0.15s ease, box-shadow 0.15s ease",
         userSelect: "none",
         WebkitUserSelect: "none",
         touchAction: "pan-y",
@@ -609,12 +574,10 @@ function BookTile({ book, theme, progress, onContextMenu, onPointerDown, onPoint
         flexDirection: "column",
       }}
       onMouseEnter={(e) => {
-        e.currentTarget.style.transform = "translateY(-4px)";
-        e.currentTarget.style.boxShadow = "0 12px 28px rgba(0,0,0,0.14), inset 0 1px 1px rgba(255,255,255,0.25)";
+        e.currentTarget.style.boxShadow = "0 5px 15px rgba(0,0,0,0.08)";
         e.currentTarget.style.borderColor = t.highlight;
       }}
       onMouseLeave={(e) => {
-        e.currentTarget.style.transform = "translateY(0)";
         e.currentTarget.style.boxShadow = "0 6px 20px rgba(0,0,0,0.06), inset 0 1px 1px rgba(255,255,255,0.15)";
         e.currentTarget.style.borderColor = t.border;
       }}
@@ -642,7 +605,7 @@ function BookTile({ book, theme, progress, onContextMenu, onPointerDown, onPoint
         ) : (
           <TitleCard book={book} theme={theme} />
         )}
-        {book.ingestionWarnings?.length ? (
+        {book.ingestionWarnings?.length && !engineForFormat(book.format) ? (
           <div
             title={book.ingestionWarnings.join(" ")}
             style={{
@@ -661,7 +624,7 @@ function BookTile({ book, theme, progress, onContextMenu, onPointerDown, onPoint
               boxShadow: "0 2px 8px rgba(0,0,0,0.2)",
             }}
           >
-            ⚠️ Check layout
+            Check layout
           </div>
         ) : null}
         {book.builtIn && (
@@ -751,8 +714,7 @@ function BlueskyLogo() {
       height="58"
       role="img"
       aria-label="Bluesky"
-      fill="#fff"
-      style={{ filter: "drop-shadow(0 2px 8px rgba(0,0,0,0.25))" }}
+      fill="currentColor"
     >
       <path d="M12 10.8c-1.087-2.114-4.046-6.053-6.798-7.995C2.566.944 1.561 1.266.902 1.565.139 1.908 0 3.08 0 3.768c0 .69.378 5.65.624 6.479.815 2.736 3.713 3.66 6.383 3.364-4.67.69-5.886 2.964-3.308 5.242 4.74 4.186 6.878-.896 7.435-2.04.557 1.144 2.695 6.226 7.435 2.04 2.578-2.278 1.362-4.552-3.308-5.242 2.67.296 5.568-.628 6.383-3.364.246-.828.624-5.79.624-6.478 0-.69-.139-1.861-.902-2.206-.659-.298-1.664-.62-4.3 1.24C16.046 4.748 13.087 8.687 12 10.8Z" />
     </svg>
@@ -761,51 +723,16 @@ function BlueskyLogo() {
 
 /** Deterministic styled title card used when a book has no embedded cover. */
 function TitleCard({ book, theme }: { book: Book; theme: Theme }) {
-  void theme;
-  const { title } = book;
-  // Deterministic hue from the title so the same book always gets the same card.
+  const t = themeTokens(theme);
+  const initials = book.title.trim().split(/\s+/).slice(0, 2).map(word => word[0]?.toUpperCase()).join("");
   let hash = 0;
-  for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) >>> 0;
-  const hue = hash % 360;
-  const bg = `linear-gradient(135deg, hsl(${hue}, 60%, 42%), hsl(${(hue + 45) % 360}, 65%, 26%))`;
-
-  return (
-    <div
-      style={{
-        width: "100%",
-        height: "100%",
-        background: bg,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 16,
-        boxSizing: "border-box",
-        position: "relative",
-      }}
-    >
-      {/* Decorative ambient glass ring */}
-      <div
-        style={{
-          position: "absolute",
-          width: 80,
-          height: 80,
-          borderRadius: "50%",
-          background: "rgba(255,255,255,0.1)",
-          backdropFilter: "blur(6px)",
-          border: "1px solid rgba(255,255,255,0.2)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        {book.format === JETSTREAM_FORMAT ? (
-          <BlueskyLogo />
-        ) : (
-          <span style={{ color: "#fff", fontSize: 28, fontWeight: 800, textShadow: "0 2px 8px rgba(0,0,0,0.3)" }}>
-            {title.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?"}
-          </span>
-        )}
-      </div>
-    </div>
-  );
+  for (const char of book.title) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  const wash = `hsl(${hash % 360} 40% 60% / 22%)`;
+  return <div aria-hidden="true" style={{
+    width: "100%", height: "100%", display: "grid", placeItems: "center",
+    color: t.fg, background: `linear-gradient(145deg, ${wash}, transparent), ${t.panel}`,
+    font: "500 2rem/1 Georgia, serif", letterSpacing: "-.04em",
+  }}>
+    {book.format === JETSTREAM_FORMAT ? <BlueskyLogo /> : initials || "?"}
+  </div>;
 }

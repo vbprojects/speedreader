@@ -22,14 +22,16 @@ import type { ForeignInteractivePlan, ForeignProvenance } from "../foreign-libra
 import { ForeignLibraryError } from "../foreign-libraries";
 import { normalizeOpenAIBaseUrl, OPENAI_COMPATIBLE_FORMAT } from "../ingestion/openai-compatible";
 import { assertFileSize } from "../ingestion/limits";
+import { isHtmlFile, TWINE_FORMATS, type TwineEngine } from "../ingestion/twine-formats";
 import { extractTwinePackage, type TwineArchiveAsset } from "../ingestion/twine-archive";
 import {
-  detectSugarCubeSource,
-  detectSugarCubeDocument,
-  InvalidSugarCubeStoryError,
+  detectTwineSource,
+  detectTwineDocument,
+  InvalidTwineStoryError,
   SUGARCUBE_RUNTIME_FORMAT,
   type HtmlDocumentParser,
   type StoredSugarCubeSource,
+  type StoredTwineSource,
 } from "../ingestion/sugarcube";
 
 /** Bump when the parser output shape changes → cached streams re-ingest. */
@@ -148,9 +150,9 @@ export class LibraryStore {
   /** Import a file: hash → ingest → metadata → persist. Dedupes by hash. */
   async importFile(file: FileInfo, parseHtml?: HtmlDocumentParser): Promise<ImportResult> {
     assertFileSize(file.data.byteLength);
-    const extractedTwine = await extractTwinePackage(file);
+    const extractedTwine = await extractTwinePackage(file, parseHtml);
     if (extractedTwine) {
-      return this.importSugarCubeSource(
+      return this.importTwineSource(
         extractedTwine.file,
         parseHtml,
         await sha256(file.data),
@@ -158,14 +160,8 @@ export class LibraryStore {
         extractedTwine.entryPath,
       );
     }
-    if (
-      file.extension.toLowerCase() === "html"
-      || file.extension.toLowerCase() === "htm"
-      || file.mimeType?.toLowerCase() === "text/html"
-    ) {
-      if (detectSugarCubeDocument(new TextDecoder().decode(file.data), parseHtml)) {
-        return this.importSugarCubeSource(file, parseHtml);
-      }
+    if (isHtmlFile(file) && detectTwineDocument(new TextDecoder().decode(file.data), parseHtml)) {
+      return this.importTwineSource(file, parseHtml);
     }
     const id = await sha256(file.data);
 
@@ -281,16 +277,23 @@ export class LibraryStore {
     return { book, stream, existed: false };
   }
 
+  /** SugarCube-only entry point retained for existing library integrations. */
+  async importSugarCubeSource(file: FileInfo, parseHtml?: HtmlDocumentParser, sourceHash?: string,
+    assets?: TwineArchiveAsset[], entryPath?: string) {
+    return this.importTwineSource(file, parseHtml, sourceHash, assets, entryPath, "SugarCube");
+  }
+
   /**
-   * Validate and persist a trusted published SugarCube application without
+   * Validate and persist a published Twine story without
    * executing it. Runtime startup is deliberately a separate operation.
    */
-  async importSugarCubeSource(
+  async importTwineSource(
     file: FileInfo,
     parseHtml?: HtmlDocumentParser,
     sourceHash?: string,
     assets?: TwineArchiveAsset[],
     entryPath?: string,
+    engineFilter?: TwineEngine,
   ): Promise<ImportResult> {
     assertFileSize(file.data.byteLength);
     const id = sourceHash ?? await sha256(file.data);
@@ -298,6 +301,9 @@ export class LibraryStore {
     const existingSource = await this.db.getInteractiveSource(id);
     const existingStream = await this.db.getStream(id);
     if (existing && existingSource && existingStream) {
+      if (engineFilter && existingSource.format !== TWINE_FORMATS[engineFilter]) {
+        throw new InvalidTwineStoryError(`Choose published ${engineFilter} HTML.`);
+      }
       if (entryPath && !existingSource.entryPath) {
         await this.db.saveInteractiveSource({ ...existingSource, entryPath });
       }
@@ -305,9 +311,9 @@ export class LibraryStore {
       return { book: { ...existing, removedAt: undefined }, stream: existingStream, existed: true };
     }
 
-    const detected = detectSugarCubeSource({ file, sourceHash: id, parseHtml });
-    if (!detected) throw new InvalidSugarCubeStoryError("File is not published SugarCube HTML");
-    const source = assets?.length ? { ...detected.source, assets, entryPath } : detected.source;
+    const detected = detectTwineSource({ file, sourceHash: id, parseHtml }, engineFilter);
+    if (!detected) throw new InvalidTwineStoryError("Choose a supported published Twine HTML file.");
+    const source = { ...detected.source, assets, entryPath };
 
     const stream: import("../epub/types").WordStream = {
       words: [],
@@ -324,7 +330,7 @@ export class LibraryStore {
       id,
       title: detected.source.story.title,
       author: "Unknown author",
-      format: SUGARCUBE_RUNTIME_FORMAT,
+      format: source.format,
       addedAt: existing?.addedAt ?? Date.now(),
       wordCount: 0,
       chapterCount: 0,
@@ -366,9 +372,13 @@ export class LibraryStore {
   }
 
   /** Load executable source only for the runtime-host layer. */
+  async getTwineSource(bookId: string): Promise<StoredTwineSource | null> {
+    return this.db.getInteractiveSource(bookId);
+  }
+
   async getSugarCubeSource(bookId: string): Promise<StoredSugarCubeSource | null> {
-    const source = await this.db.getInteractiveSource(bookId);
-    return source?.format === SUGARCUBE_RUNTIME_FORMAT ? source : null;
+    const source = await this.getTwineSource(bookId);
+    return source?.format === SUGARCUBE_RUNTIME_FORMAT ? { ...source, format: SUGARCUBE_RUNTIME_FORMAT } : null;
   }
 
   /**

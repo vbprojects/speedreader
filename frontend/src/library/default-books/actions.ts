@@ -10,7 +10,7 @@ import type { HtmlPresentation } from "../../presentation/types";
 import { validatePresentations } from "../../presentation/validation";
 
 export const ACTIONS_BOOK_ID = "builtin:actions:v1";
-export const ACTIONS_BOOK_REVISION = 7;
+export const ACTIONS_BOOK_REVISION = 8;
 
 const CHAPTER_ID = "actions";
 
@@ -82,6 +82,18 @@ const interactions: ReaderInteraction[] = [
       { id: "garden", label: "The glass garden", description: "A quiet route beneath bright leaves.", resolvedText: "You chose the glass garden." },
       { id: "tower", label: "The clock tower", description: "A taller route with a view of the whole story.", resolvedText: "You chose the clock tower." },
     ],
+  },
+  {
+    schemaVersion: 1,
+    id: "actions:water",
+    boundary: 47,
+    kind: "text-input",
+    editPolicy: "mutable",
+    label: "How many water bottles will you pack?",
+    field: { type: "range", min: "1", max: "5", step: "1" },
+    defaultValue: "2",
+    history: { kind: "value", prefix: "Water bottles packed:", suffix: "." },
+    submitLabel: "Pack water",
   },
   {
     schemaVersion: 1,

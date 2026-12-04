@@ -1,9 +1,14 @@
-// Standalone classic script in the opaque-origin story document. No app imports.
-declare const actionJournal: typeof import("./action-journal");
-declare const storageProtocol: typeof import("./storage-protocol");
-declare const storyDebugger: typeof import("./debug-panel");
-declare const storyActions: typeof import("./story-actions");
-declare const storageFrame: typeof import("./storage-frame");
+// Standalone classic script in the opaque-origin story document.
+import * as actionJournal from "./action-journal";
+import * as storageProtocol from "./storage-protocol";
+import * as storyDebugger from "./debug-panel";
+import * as storyActions from "./story-actions";
+import * as storageFrame from "./storage-frame";
+import storyToolsCss from "../../reader/story-tools.css?inline";
+import { storyTheme } from "../../reader/story-theme";
+import type { Theme } from "../../settings/types";
+import type { TwineEngine } from "../twine-formats";
+
 (() => {
   if (window === parent) return;
   const host = new URL(document.baseURI);
@@ -42,15 +47,18 @@ declare const storageFrame: typeof import("./storage-frame");
     assets: { path: string; mimeType: string; data: ArrayBuffer }[];
     entryPath?: string;
     actions?: boolean;
+    engine?: TwineEngine;
+    theme?: Theme;
   }
 
-  function boot(event: MessageEvent<Launch>) {
+  async function boot(event: MessageEvent<Launch>) {
     if (event.source !== parent || event.origin !== hostOrigin || event.ports.length !== 1) return;
     if (!event.data || event.data.v !== storageProtocol.PROTOCOL_VERSION || !storageProtocol.validToken(event.data.epoch)
       || typeof event.data.html !== "string" || !Array.isArray(event.data.assets)) { event.ports[0].close(); return; }
     window.removeEventListener("message", boot);
     const port = event.ports[0];
     const launch = event.data;
+    const engine = launch.engine ?? "SugarCube";
     try {
       const bridge = storageFrame.createStorageBridge(storageProtocol, port, storageProtocol.parseSnapshot(launch), launch.epoch, undefined, actionJournal.PREFIX);
       Object.defineProperty(window, "localStorage", { value: bridge.local });
@@ -150,8 +158,14 @@ declare const storageFrame: typeof import("./storage-frame");
       });
       document.write(html);
       document.close();
-      const game = () => (window as Window & { SugarCube?: import("./action-journal").Runtime }).SugarCube;
-      const passage = () => game()?.State?.passage ?? "";
+      // A packaged script in <head> can pause the HTML parser before <body>
+      // exists. Install the DOM bridge only after the written document is ready.
+      if (document.readyState === "loading") {
+        await new Promise<void>(resolve => document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }));
+      }
+      const game = () => engine === "SugarCube" ? (window as Window & { SugarCube?: actionJournal.Runtime }).SugarCube : undefined;
+      let current: storyActions.PassageSnapshot | undefined;
+      const passage = () => game()?.State?.passage || current?.name || (current ? `Passage ${current.turn}` : "");
       type Action = import("./action-journal").Action;
       let pending: Action | undefined;
       let readerAction = false;
@@ -207,26 +221,56 @@ declare const storageFrame: typeof import("./storage-frame");
       port.addEventListener("message", ({ data }) => {
         if (data?.epoch === launch.epoch && ["export", "drain", "flush"].includes(data.type)) finishAction();
       }, { capture: true });
+      function trackPassage() {
+        const next = passage();
+        if (!next || readerAction || pending || next === lastPassage) return;
+        if (lastPassage) {
+          // Timed macros and custom scripts may navigate after the input handler returns.
+          begin("twine", "navigation", next);
+          pending!.before = lastPassage;
+          finishAction();
+        } else {
+          lastPassage = next;
+          try {
+            const checkpoint = actionJournal.nativeCheckpoint(game());
+            bridge.journal.commit(checkpoint ? [] : ["native"], checkpoint ? [["native", checkpoint]] : []);
+          } catch (error) { report(error); }
+        }
+      }
+      function readPassages() {
+        const doc = new DOMParser().parseFromString(launch.html, "text/html");
+        return Array.from(doc.querySelectorAll("tw-storydata > tw-passagedata, #storeArea > [tiddler], #store-area > [tiddler]"),
+          el => ({ name: el.getAttribute("name") ?? el.getAttribute("tiddler") ?? "", text: el.textContent ?? "" }));
+      }
+      let started = false;
+      function announceStart() {
+        if (started) return;
+        started = true;
+        const save = game()?.Save;
+        port.postMessage(storageProtocol.envelope(launch.epoch, { type: "started", nativeSave: !!(save?.base64?.save || save?.serialize) }));
+      }
       if (launch.actions === true) {
-        let current: import("./story-actions").PassageSnapshot | undefined;
         const act = storyActions.installStoryActions(document, snapshot => {
           current = snapshot;
+          if (engine !== "SugarCube" && (snapshot.controls.length || snapshot.text)) announceStart();
+          if (!game()?.State && snapshot.sidebar !== "open") trackPassage();
           debug?.refresh();
           port.postMessage({ epoch: launch.epoch, type: "passage", snapshot });
-        });
+        }, engine);
         port.addEventListener("message", ({ data }) => {
           if (data?.epoch !== launch.epoch) return;
           if (data.type === "debug-panel") {
             try {
               if (!data.open) { debug?.close(); return; }
-              const runtime = (window as Window & { SugarCube?: Parameters<typeof storyDebugger.createDebugPanel>[1] }).SugarCube;
-              if (!runtime?.State.passage) throw new Error("Wait for the game to finish starting.");
-              debug ??= storyDebugger.createDebugPanel(document, runtime, () => current, act, (kind, label, mutate, value) => {
+              const runtime = (window as Window & { SugarCube?: storyDebugger.DebugRuntime }).SugarCube;
+              const inspectable = engine === "SugarCube" && runtime?.State?.passage && runtime.Engine ? runtime : undefined;
+              debug ??= storyDebugger.createDebugPanel(document, inspectable, () => current, act, (kind, label, mutate, value) => {
                 begin("twine", kind, label, value);
                 readerAction = true;
                 try { mutate(); finishAction(); }
                 finally { readerAction = false; pending = undefined; }
-              }, () => port.postMessage({ epoch: launch.epoch, type: "debug-closed" }));
+              }, () => port.postMessage({ epoch: launch.epoch, type: "debug-closed" }),
+              { css: storyToolsCss, palette: storyTheme(launch.theme ?? "light"), passages: readPassages });
               debug.open();
             } catch (error) { port.postMessage({ epoch: launch.epoch, type: "debug-closed", error: String(error).slice(0, 512) }); }
             return;
@@ -237,43 +281,36 @@ declare const storageFrame: typeof import("./storage-frame");
             control?.label ?? data.id, data.value, data.id);
           readerAction = true;
           let accepted = false;
+          let error: string | undefined;
           try { accepted = act(data.revision, data.id, data.value); }
+          catch (cause) { error = String(cause).slice(0, 256); }
           finally {
             readerAction = false;
             if (accepted) finishAction(); else pending = undefined;
           }
-          port.postMessage({ epoch: launch.epoch, type: "action-result", requestId: data.requestId, accepted });
+          port.postMessage({ epoch: launch.epoch, type: "action-result", requestId: data.requestId, accepted, error });
         });
       }
+      if (engine !== "SugarCube") {
+        // These engines may bootstrap on load (Twine 1) or in a deferred
+        // module (Chapbook). Authors can also supply a custom passage layout.
+        if (document.readyState === "complete") announceStart();
+        else window.addEventListener("load", announceStart, { once: true });
+        return;
+      }
       const startup = window.setInterval(() => {
-        if ("SugarCube" in window) {
+        if (game()) {
           clearInterval(startup);
           // Reloading a written srcdoc is browser-dependent. Restart the trusted
           // host after SugarCube resets its session, retaining its named slots.
           const runtime = window as Window & { jQuery?: (doc: Document) => { on(name: string, fn: () => void): void } };
-          function trackPassage() {
-            const next = passage();
-            if (!next || readerAction || pending || next === lastPassage) return;
-            if (lastPassage) {
-              // Timed macros and custom scripts may navigate after the input handler returns.
-              begin("twine", "navigation", next);
-              pending!.before = lastPassage;
-              finishAction();
-            } else {
-              lastPassage = next;
-              try {
-                const checkpoint = actionJournal.nativeCheckpoint(game());
-                bridge.journal.commit(checkpoint ? [] : ["native"], checkpoint ? [["native", checkpoint]] : []);
-              } catch (error) { report(error); }
-            }
-          }
           runtime.jQuery?.(document).on(":passageend", trackPassage);
           trackPassage();
           runtime.jQuery?.(document).on(":enginerestart", () => {
             finishAction();
             bridge.restart();
           });
-          port.postMessage(storageProtocol.envelope(launch.epoch, { type: "started" }));
+          announceStart();
         }
       }, 50);
     } catch (error) {

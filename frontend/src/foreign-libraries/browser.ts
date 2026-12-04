@@ -10,7 +10,7 @@ const BUILTIN_OUTPUT_FILTERS: ForeignOutputFilter[] = [
   { type: "html", label: "HTML" },
   { type: "pdf", label: "PDF" },
   { type: "json", label: "JSON response" },
-  { type: "sugarcube", label: "SugarCube" },
+  { type: "twine", label: "Twine story" },
 ];
 
 export function foreignOutputFilters(manifests: ForeignLibraryManifest[]): ForeignOutputFilter[] {

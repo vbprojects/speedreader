@@ -62,7 +62,7 @@ def compress(wav, factor):
 
 
 def main():
-    st.set_page_config(page_title='Kokoro speed lab', page_icon='🔊')
+    st.set_page_config(page_title='Kokoro speed lab')
     st.title('Kokoro speed lab')
     st.write('Compare faster speech generation with pitch-preserving audio compression.')
     text = st.text_area('Text to read', (ROOT / 'example.txt').read_text().strip(), height=130,

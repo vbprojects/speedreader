@@ -31,7 +31,7 @@ test("foreign library selector renders an accessible output-filtered source list
   match(html, />HTML</);
   match(html, />PDF</);
   match(html, />JSON response</);
-  match(html, />SugarCube</);
+  match(html, />Twine story</);
   match(html, />LLM model</);
   match(html, /4 libraries/);
 });

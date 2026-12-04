@@ -16,7 +16,7 @@ const CAPABILITIES = new Set<ForeignCapability>([
 ]);
 const ID_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)+$/u;
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
-const OUTPUT_TYPE_PATTERN = /^(?:epub|html|pdf|json|sugarcube|x-[a-z0-9]+(?:[._-][a-z0-9]+)*)$/u;
+const OUTPUT_TYPE_PATTERN = /^(?:epub|html|pdf|json|sugarcube|twine|x-[a-z0-9]+(?:[._-][a-z0-9]+)*)$/u;
 const MEDIA_TYPE_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/iu;
 const EXTENSION_PATTERN = /^[a-z0-9]+$/iu;
 

@@ -1,7 +1,10 @@
 import { equal, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import JSZip from "jszip";
-import { extractTwinePackage, InvalidTwineArchiveError } from "./twine-archive";
+import { JSDOM } from "jsdom";
+import { extractTwinePackage as extract, InvalidTwineArchiveError } from "./twine-archive";
+
+const extractTwinePackage = (file: Parameters<typeof extract>[0]) => extract(file, html => new JSDOM(html).window.document);
 
 function story(title: string): string {
   return `<!doctype html><html><head><script id="script-sugarcube"></script></head><body><tw-storydata name="${title}" ifid="IFID-${title}" startnode="1" format="SugarCube"></tw-storydata></body></html>`;
@@ -44,7 +47,7 @@ test("Twine ZIP extraction accepts one nested story and rejects ambiguous or mis
   );
   await rejects(
     extractTwinePackage(await archive({ "index.html": "<main>Not SugarCube</main>" })),
-    (error: unknown) => error instanceof InvalidTwineArchiveError && /published SugarCube/u.test(error.message),
+    (error: unknown) => error instanceof InvalidTwineArchiveError && /published Twine/u.test(error.message),
   );
 });
 
@@ -61,4 +64,13 @@ test("Twine ZIP extraction retains separate local assets", async () => {
   equal(extracted?.assets[0].path, "styles/story.css");
   equal(extracted?.assets[0].mimeType, "text/css");
   equal(new TextDecoder().decode(extracted?.assets[0].data), "body{}");
+});
+
+test("ZIP discovery validates mixed-engine publications with the same detector as HTML", async () => {
+  const data = '<tw-storydata format="Chapbook" name="Doors" startnode="1"><tw-passagedata pid="1" name="Start">Hi</tw-passagedata></tw-storydata>';
+  const published = '<script type="module" src="engine.js"></script>' + data;
+  const extracted = await extractTwinePackage(await archive({ "index.html": data, "play/doors.htm": published, "play/engine.js": "// runtime" }));
+  equal(extracted?.entryPath, "play/doors.htm");
+  equal(extracted?.assets.find(asset => asset.path.endsWith(".js"))?.mimeType, "text/javascript");
+  await rejects(extractTwinePackage(await archive({ "one.html": published, "two.html": story("Other") })), /multiple possible Twine/);
 });

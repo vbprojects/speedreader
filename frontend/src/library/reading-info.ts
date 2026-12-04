@@ -1,8 +1,10 @@
 import type { Book, ReaderState } from "../db/types";
 import type { WordStream } from "../epub/types";
 
+import { engineForFormat } from "../ingestion/twine-formats";
+
 export function availability(book: Book): string {
-  if (book.format === "sugarcube-2-runtime") return "Interactive story · Available offline";
+  if (engineForFormat(book.format)) return "Interactive story · Available offline";
   if (book.format === "bluesky-jetstream" || book.format === "openai-compatible-llm") {
     return "Requires connection for new content";
   }
@@ -31,6 +33,6 @@ export function streamText(stream: WordStream): string {
 export function importRecovery(message: string): string {
   if (/fetch|network|cors|reach|load failed|offline/i.test(message)) return "Check your connection, or download the file from its source page and use Import file.";
   if (/no readable|empty|scanned|ocr|text layer/i.test(message)) return "Try a file with selectable text, or paste the text you want to read.";
-  if (/format|parser|sugarcube|unsupported/i.test(message)) return "Choose EPUB, PDF, TXT, a saved webpage, or published SugarCube HTML/ZIP. You can also paste text.";
+  if (/format|parser|twine|sugarcube|unsupported/i.test(message)) return "Choose EPUB, PDF, TXT, a saved webpage, or published Twine HTML/ZIP. You can also paste text.";
   return "Try importing the file again, choose another file, or paste its readable text.";
 }

@@ -52,10 +52,12 @@ export function TextInputInteraction({
     });
   };
 
+  const field = interaction.field;
+  const Control = field?.type === "textarea" ? "textarea" : "input";
   return (
     <InteractionCard interaction={interaction} theme={theme} busy={busy} error={error ?? validationError} inline={inline}>
       <form
-        noValidate
+        noValidate={!field}
         onSubmit={(event) => {
           event.preventDefault();
           if (!busy) void submit();
@@ -77,7 +79,8 @@ export function TextInputInteraction({
         >
           {interaction.label}
         </label>
-        <input
+        <Control
+          {...(Control === "input" && { type: field?.type ?? "text", min: field?.min, max: field?.max, step: field?.step })}
           id={inputId}
           name={interaction.id}
           autoFocus={!inline}
@@ -88,7 +91,7 @@ export function TextInputInteraction({
           }}
           placeholder={interaction.placeholder}
           disabled={busy}
-          required={constraints?.required}
+          required={field?.required || constraints?.required}
           minLength={constraints?.minLength}
           maxLength={constraints?.maxLength}
           aria-invalid={Boolean(error ?? validationError) || undefined}
@@ -106,6 +109,7 @@ export function TextInputInteraction({
             outlineColor: t.highlight,
           }}
         />
+        {field?.type === "range" && <output htmlFor={inputId}>{value}</output>}
         <button
           type="submit"
           disabled={busy}

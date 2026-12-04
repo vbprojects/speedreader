@@ -7,14 +7,18 @@ import { createPublishedSession, type PublishedSession, type PublishedSessionSta
 import { PublishedStorageTools } from "./PublishedStorageTools";
 import { acquireStoryAdvisory, type StoryAdvisoryStatus } from "./story-session";
 
+import { StoryActionMenu } from "./StoryActionMenu";
 import { StoryWordStream } from "./StoryWordStream";
 import { validPassage, type PassageSnapshot } from "../ingestion/sugarcube/story-actions";
 import type { InteractionResponse } from "../interactions/types";
 import type { GlobalSettings } from "../settings/types";
 
+import type { TwineEngine } from "../ingestion/twine-formats";
+import { storyTheme } from "./story-theme";
+
 const initialStatus: PublishedSessionStatus = { saving: false, error: "", retryable: false, blocked: false };
 
-export function PublishedStory({ bookId, library, onBack, settings, actions = false }: { settings: GlobalSettings; actions?: boolean; bookId: string; library: LibraryStore; onBack: () => void }) {
+export function PublishedStory({ bookId, library, onBack, settings, engine, actions = false }: { engine: TwineEngine; settings: GlobalSettings; actions?: boolean; bookId: string; library: LibraryStore; onBack: () => void }) {
   const [reading, setReading] = useState(actions);
   const [viewMode, setViewMode] = useState(settings.viewMode);
   const [passage, setPassage] = useState<PassageSnapshot>();
@@ -22,6 +26,7 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
   const [sidebarError, setSidebarError] = useState("");
   const cursor = useRef({ turn: -1, index: 0 });
   const command = useRef<(snapshot: PassageSnapshot, response: InteractionResponse) => Promise<void>>(undefined);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
   const toggleDebug = useRef<(open: boolean) => void>(undefined);
   const wordstreamVisible = reading && !debugOpen;
@@ -35,6 +40,7 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
   const [concurrentBook, setConcurrentBook] = useState<string>();
   const allowConcurrent = concurrentBook === bookId;
   const [generation, setGeneration] = useState(0);
+  const [nativeSave, setNativeSave] = useState(engine === "SugarCube");
   const [connected, setConnected] = useState(false);
   const session = useRef<PublishedSession | undefined>(undefined);
   const back = useRef<() => void>(() => {});
@@ -48,8 +54,8 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let previousPassage: PassageSnapshot | undefined;
     let requestId = 0;
-    let reply: ((ok: boolean) => void) | undefined;
-    setDebugOpen(false);
+    let reply: ((ok: boolean, message?: string) => void) | undefined;
+    setDebugOpen(false); setActionsOpen(false);
     setPassage(undefined); setSidebarError(""); setJournalError("");
     cursor.current = { turn: -1, index: 0 };
     let currentStatus = initialStatus;
@@ -70,7 +76,7 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
     function pagehide() { session.current?.flush(); }
     document.addEventListener("visibilitychange", visibility); window.addEventListener("pagehide", pagehide);
     async function launch() {
-      const source = await library.getSugarCubeSource(bookId);
+      const source = await library.getTwineSource(bookId);
       if (!active) return;
       if (!source) throw new Error("Story source is missing.");
       setSourceHash(source.sourceHash);
@@ -100,7 +106,10 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
           epoch, sourceHash: source.sourceHash, initial: saved,
           commit: batch => library.commitPublishedStorage(bookId, batch),
           send: message => thisPort.postMessage(message), close: () => thisPort.close(), changed,
-          started: () => { clearTimeout(timeout); if (active) setConnected(true); },
+          started: capability => {
+            clearTimeout(timeout);
+            if (active) { setNativeSave(capability ?? engine === "SugarCube"); setConnected(true); }
+          },
           drained: () => { if (active) onBackRef.current(); },
           restarted: latest => {
             if (!active || thisPort !== port) return;
@@ -117,9 +126,9 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
         command.current = (snapshot, response) => new Promise<void>((resolve, reject) => {
           if (reply || currentStatus.blocked || port !== thisPort) { reject(new Error("Story is busy.")); return; }
           const timer = setTimeout(() => reply?.(false), 3000);
-          reply = ok => {
+          reply = (ok, message) => {
             clearTimeout(timer); reply = undefined;
-            if (ok) resolve(); else reject(new Error("The story changed or did not answer. Try the current action or open Twine."));
+            if (ok) resolve(); else reject(new Error(message || "The story changed or did not answer. Try the current action or open Twine."));
           };
           thisPort.postMessage({ epoch, type: "story-action", requestId: ++requestId, revision: snapshot.revision,
             id: response.kind === "single-choice" ? response.optionId : response.interactionId,
@@ -150,19 +159,20 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
               // keeps the cursor unless the story rewrote already-read text.
               if (next.sidebar !== "open") cursor.current = { turn: next.turn, index: reply ? prefix : Math.min(cursor.current.index, prefix) };
             }
+            if (next.turn !== previousPassage?.turn || !next.controls.length) setActionsOpen(false);
             previousPassage = next;
             setSidebarError("");
             setPassage(next);
             return;
           }
           if (data?.epoch === epoch && data.type === "action-result") {
-            if (data.requestId === requestId) reply?.(data.accepted === true);
+            if (data.requestId === requestId) reply?.(data.accepted === true, typeof data.error === "string" ? data.error.slice(0, 256) : undefined);
             return;
           }
           writer.receive(data);
         };
         thisPort.onmessageerror = () => { writer.dispose(); changed({ saving: false, retryable: false, blocked: true, error: "Story message could not be decoded." }); };
-        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, actions: true, html: source.html, assets: source.assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
+        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, engine, theme: settings.theme, actions: true, html: source.html, assets: source.assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
       };
       window.addEventListener("message", connect);
       frame.src = url; mount.current?.appendChild(frame); startTimeout();
@@ -179,7 +189,7 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
       if (connect) window.removeEventListener("message", connect);
       session.current?.dispose(); session.current = undefined; port?.close(); frame?.remove(); lock.stop();
     };
-  }, [library, bookId, generation, allowConcurrent, actions]);
+  }, [library, bookId, generation, allowConcurrent, actions, engine, settings.theme]);
 
   async function replaceStored(snapshot: Snapshot, expected: string | null) {
     if (!sourceHash) throw new Error("Story source is missing.");
@@ -192,10 +202,20 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
       writer?.dispose(); if (session.current === writer) session.current = undefined;
     } catch (cause) { writer?.resume(); throw cause; }
   }
-  return <main style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
-    <header><button onClick={() => back.current()}>← Library</button>{" "}
+  async function submit(response: InteractionResponse) {
+    if (!passage || !command.current) throw new Error("Story session has closed.");
+    const id = response.kind === "single-choice" ? response.optionId : response.interactionId;
+    if (passage.controls.find(control => control.id === id)?.openTwine) {
+      setActionsOpen(false); setReading(false); return;
+    }
+    await command.current(passage, response);
+  }
+  return <main className="story-screen story-session" style={storyTheme(settings.theme)}>
+    <header className="story-toolbar story-tools story-glass"><button onClick={() => back.current()}>Library</button>{" "}
       {connected && <button aria-pressed={debugOpen} disabled={status.blocked || leaving} onClick={() => toggleDebug.current?.(!debugOpen)}>Story debugger</button>}{" "}
       {connected && !debugOpen && <button onClick={() => setReading(value => !value)}>{reading ? "Open Twine" : "Read as wordstream"}</button>}{" "}
+      {connected && wordstreamVisible && Boolean(passage?.controls.length) && <button aria-haspopup="dialog"
+        disabled={status.blocked || leaving} onClick={() => setActionsOpen(true)}>Actions</button>}
       {connected && wordstreamVisible && passage?.sidebar && <button type="button" disabled={status.blocked || leaving}
         aria-pressed={passage.sidebar === "open"} onClick={async () => {
           try {
@@ -205,7 +225,7 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
       {sidebarError && <span role="alert">{sidebarError}</span>}
       {(status.saving || leaving) && <span role="status">{leaving ? "Finishing saves…" : "Saving…"}</span>}</header>
     {journalError && <p role="alert">Story action save problem: {journalError}</p>}
-    {occupied && <section role="alert" style={{ padding: ".75rem" }}>
+    {occupied && <section role="alert" className="story-tools">
       <p>This story is open in another tab. Close it there, then reopen here to use the latest save.</p>
       <button onClick={() => setGeneration(value => value + 1)}>Check again</button>{" "}
       <button onClick={() => setConcurrentBook(bookId)}>Continue in this tab</button>
@@ -219,24 +239,23 @@ export function PublishedStory({ bookId, library, onBack, settings, actions = fa
       }}>Reopen saved story</button>
     </p>}
     {recovery && <p>Open Save storage and recovery to export the original, select entries that fit, or import a compatible backup. The original save is retained until you confirm replacement.</p>}
-    {sourceHash && <PublishedStorageTools key={`${bookId}:${sourceHash}:${generation}`} sourceHash={sourceHash}
+    {sourceHash && <PublishedStorageTools key={`${bookId}:${sourceHash}:${generation}`} sourceHash={sourceHash} nativeSave={nativeSave}
       getStored={() => library.inspectPublishedRecovery(bookId, sourceHash)}
       getLive={connected ? () => session.current?.exportLive() ?? Promise.reject(new Error("The session has closed.")) : undefined}
       getBudget={() => library.getPublishedStorageUsage()} replaceStored={replaceStored}
       onImported={() => setGeneration(value => value + 1)} />}
-    <div ref={mount} aria-hidden={wordstreamVisible || undefined} inert={wordstreamVisible}
-      style={wordstreamVisible ? { position: "fixed", left: "-110vw", width: "100vw", height: "90vh" } : { flex: 1, minHeight: 0 }} />
-    {wordstreamVisible && connected && !status.blocked && <div style={{ flex: 1, minHeight: 0 }}>
-      {passage ? <StoryWordStream key={passage.turn + ":" + passage.revision} passage={passage} settings={settings}
-        viewMode={viewMode} setViewMode={setViewMode}
-        initialIndex={cursor.current.turn === passage.turn ? cursor.current.index : 0}
-        position={index => { if (passage.sidebar !== "open") cursor.current = { turn: passage.turn, index }; }}
-        submit={async response => {
-          const target = response.kind === "single-choice" ? response.optionId : response.interactionId;
-          if (passage.controls.find(control => control.id === target)?.openTwine) { setReading(false); return; }
-          if (!command.current) throw new Error("Story session has closed.");
-          await command.current(passage, response);
-        }} /> : <p>Waiting for a passage. You can also open Twine.</p>}
-    </div>}
+    <div className="story-stage">
+      <div className="story-frame" ref={mount} aria-hidden={wordstreamVisible || undefined} inert={wordstreamVisible} />
+      {wordstreamVisible && <div className="story-content">
+        {connected && !status.blocked && (actionsOpen && passage
+          ? <StoryActionMenu passage={passage} theme={settings.theme} submit={submit} close={() => setActionsOpen(false)} />
+          : passage ? <StoryWordStream key={passage.turn + ":" + passage.revision} passage={passage} settings={settings}
+              viewMode={viewMode} setViewMode={setViewMode}
+              initialIndex={cursor.current.turn === passage.turn ? cursor.current.index : 0}
+              position={index => { if (passage.sidebar !== "open") cursor.current = { turn: passage.turn, index }; }}
+              submit={submit} />
+            : <p>Waiting for a passage. You can also open Twine.</p>)}
+      </div>}
+    </div>
   </main>;
 }

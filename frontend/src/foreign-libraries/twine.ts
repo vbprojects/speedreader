@@ -174,7 +174,7 @@ function detailOffers(detail: IfdbGameDetail): ForeignItem["offers"] {
     offers.push({
       id: `ifdb-download-${index}`,
       label: title ? `Import ${title.slice(0, 160)}` : `Import ${file.extension.toUpperCase()} release`,
-      outputType: "sugarcube",
+      outputType: "twine",
       importKind: "download",
       mediaType: file.mediaType,
       extension: file.extension,
@@ -188,7 +188,7 @@ function detailOffers(detail: IfdbGameDetail): ForeignItem["offers"] {
     offers.push({
       id: "ifdb-play-online",
       label: "Import playable HTML",
-      outputType: "sugarcube",
+      outputType: "twine",
       importKind: "download",
       mediaType: "text/html",
       extension: "html",
@@ -200,7 +200,7 @@ function detailOffers(detail: IfdbGameDetail): ForeignItem["offers"] {
     offers.push({
       id: "ifarchive-fallback",
       label: "Find a preserved copy on IF Archive",
-      outputType: "sugarcube",
+      outputType: "twine",
       importKind: "download",
       extension: "zip",
       priority: 10,
@@ -234,8 +234,8 @@ export class TwineForeignLibrary implements ForeignLibraryPlugin {
     outputs: [
       { type: "html", label: "HTML", delivery: ["download"], mediaTypes: ["text/html"], extensions: ["html", "htm"] },
       {
-        type: "sugarcube",
-        label: "SugarCube",
+        type: "twine",
+        label: "Twine story",
         delivery: ["download"],
         mediaTypes: ["text/html", "application/zip", "application/x-zip-compressed"],
         extensions: ["html", "htm", "zip"],

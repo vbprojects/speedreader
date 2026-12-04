@@ -76,7 +76,7 @@ test("ensureBuiltInBooks seeds Actions once and repairs a missing stream", async
 
   db.streams.delete(ACTIONS_BOOK_ID);
   await library.ensureBuiltInBooks();
-  equal((await library.openBook(ACTIONS_BOOK_ID))?.stream.interactions?.length, 4);
+  equal((await library.openBook(ACTIONS_BOOK_ID))?.stream.interactions?.length, 5);
 });
 
 test("a stale bundled revision is replaced without deleting reader state", async () => {

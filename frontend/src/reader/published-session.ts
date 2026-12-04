@@ -17,7 +17,7 @@ export interface PublishedSessionOptions {
   send: (message: ReturnType<typeof envelope<ParentPayload>>) => void;
   close: () => void;
   changed: (status: PublishedSessionStatus) => void;
-  started: () => void;
+  started: (nativeSave?: boolean) => void;
   drained: () => void;
   restarted: (saved: LoadedPublished) => void;
   id?: () => string;
@@ -89,7 +89,7 @@ export function createPublishedSession(options: PublishedSessionOptions) {
       }
       if (data.type === "started") {
         if (didStart) throw new Error("Repeated runtime startup message.");
-        didStart = true; options.started(); return;
+        didStart = true; options.started(data.nativeSave); return;
       }
       if (data.type === "error") { fail(new Error(data.message), true); return; }
       if (data.type === "drained") {

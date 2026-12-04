@@ -18,6 +18,7 @@ import type { OpenAICompatibleConnection } from "./ingestion";
 import { LibraryStore } from "./library";
 import { LibraryView } from "./library/LibraryView";
 import { LlmConnectionDialog } from "./library/LlmConnectionDialog";
+import { engineForFormat } from "./ingestion/twine-formats";
 import { StoryReader } from "./reader/StoryReader";
 import { folderImporter } from "./library/folder-import";
 import { ReaderScreen } from "./reader";
@@ -340,7 +341,8 @@ export default function ReaderApp() {
     [enqueueReaderState, library, global]
   );
 
-  const activeSourceFormat = books.find(book => book.id === openBookId)?.format;
+  const activeBook = books.find(book => book.id === openBookId);
+  const activeSourceFormat = activeBook?.format;
 
   // A live format owns its connection only while its library book is open.
   useEffect(() => {
@@ -581,7 +583,8 @@ export default function ReaderApp() {
 
   // ---- Render ----
   if (openStream && openBookId && readerSettings) {
-    if (activeSourceFormat === "sugarcube-2-runtime") return <StoryReader settings={readerSettings} key={openBookId} bookId={openBookId} library={library} theme={readerSettings.theme} onBack={handleBack} />;
+    const engine = engineForFormat(activeSourceFormat);
+    if (engine) return <StoryReader engine={engine} title={activeBook?.title ?? engine} settings={readerSettings} key={openBookId} bookId={openBookId} library={library} theme={readerSettings.theme} onBack={handleBack} />;
     return (
       <ReaderScreen
         key={openBookId}

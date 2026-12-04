@@ -1,6 +1,6 @@
 import { fileFromBrowserFile } from "../ingestion/file-source";
 import { assertFileSize, assertIngestionLimit, INGESTION_LIMITS } from "../ingestion/limits";
-import { detectSugarCubeDocument } from "../ingestion/sugarcube";
+import { detectTwineDocument } from "../ingestion/sugarcube";
 import { assetMimeType, type TwineArchiveAsset } from "../ingestion/twine-archive";
 import { sha256 } from "./hash";
 import type { LibraryStore } from "./store";
@@ -28,11 +28,11 @@ export function folderImporter(library: LibraryStore, files: File[]) {
   let shared: ReturnType<typeof readAssets> | undefined;
   return async (file: File) => {
     const info = await fileFromBrowserFile(file);
-    if (!companions.length || !detectSugarCubeDocument(new TextDecoder().decode(info.data))) return library.importFile(info);
+    if (!companions.length || !detectTwineDocument(new TextDecoder().decode(info.data))) return library.importFile(info);
     const { assets, hashes } = await (shared ??= readAssets());
     const entryPath = relativePath(file);
     const manifest = JSON.stringify([entryPath, await sha256(info.data), hashes]);
     const id = await sha256(new TextEncoder().encode(manifest).buffer);
-    return library.importSugarCubeSource(info, undefined, id, assets, entryPath);
+    return library.importTwineSource(info, undefined, id, assets, entryPath);
   };
 }

@@ -4,6 +4,14 @@ A running log of setup, findings, and decisions for the speedreader project.
 
 ---
 
+## 2026-12-04 — Published Twine formats and passage actions
+
+- Added Harlowe, Chapbook, Snowman, Sugarcane, and Jonah to HTML, folder, and ZIP imports.
+- Open **Actions** from the wordstream to follow links, edit values, or change selections. The bundled Actions story now includes a range control.
+- Updated the story debugger, recovery tools, and reader menus to use themed glass surfaces and text controls.
+
+---
+
 ## 2026-12-03 — SugarCube story debugger
 
 - Added **Story debugger** to the Twine player and wordstream view. Search story and temporary variables by name or value, edit JSON values, and inspect complex runtime objects as read-only types.
