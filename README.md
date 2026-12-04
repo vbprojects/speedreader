@@ -18,7 +18,7 @@ Speedreader recognizes SugarCube, Harlowe, Chapbook, Snowman, and classic Twine 
 
 **Play published story** runs the engine shipped with the story in an isolated frame. IndexedDB retains the story's local and session storage under its source hash. Each engine controls which turns and settings it saves. Packaged assets can load offline, and external services still require a connection.
 
-**Story debugger** lets you search passage source and select live outcomes. SugarCube 2 also exposes editable variables, passage jumps, and history navigation. **Save storage and recovery** exports action history and storage backups. Compatible SugarCube runtimes also offer a native save file.
+**Story debugger** shows the current story controls and the possible next passages referenced in the selected passage’s source. Select a destination and use **Inspect source** to preview it or **Force enter passage** to skip the outgoing link’s conditions and effects. The destination runs with the current story variables. Custom scripts can compute additional destinations at runtime. SugarCube 2 also supports editing variables and navigating passage history. **Save storage and recovery** exports action history and storage backups. Compatible SugarCube runtimes also offer a native save file.
 
 **Read with native actions** is available for declarative SugarCube passages. It supports links, variables, `StoryInit`, assignments, conditionals, buttons, textboxes, numberboxes, textareas, and reveals including `linkprepend`. Native mode keeps a separate checkpoint.
 

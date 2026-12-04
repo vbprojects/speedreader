@@ -69,3 +69,33 @@ test("special and cyclic game values cannot be silently converted into JSON", ()
   }
   deepEqual(inspectVariable({ stats: [2, true, null] }), { editable: true, text: '{"stats":[2,true,null]}' });
 });
+
+test("the debugger can inspect and force a hidden branch independently of rendered actions", () => {
+  const { window } = new JSDOM("<body></body>");
+  window.HTMLDialogElement.prototype.showModal = function() { this.open = true; };
+  const page: PassageSnapshot = { turn: 1, revision: 1, name: "Gate", text: "", controls: [{ id: "c1", label: "Wait" }] };
+  const passages = [
+    { name: "Gate", text: "<<if $key>>[[Unlock->Vault][$key = true]]<<else>>[[Wait]]<</if>>" },
+    { name: "Vault", text: "A hidden room." }, { name: "Wait", text: "A quiet room." }, { name: "Garden", text: "" },
+  ];
+  const journal: string[] = [];
+  const panel = createDebugPanel(window.document, undefined, () => page, () => { throw Error("Unexpected live action"); },
+    (kind, name, perform) => { perform(); journal.push(kind + "/" + name); }, () => {},
+    { css: "", palette: {}, passages: () => passages, liveTargets: () => ["Garden", "Wait"],
+      enter: name => { page.name = name; page.turn++; } });
+  const q = <T extends HTMLElement>(sel: string) => panel.host.shadowRoot!.querySelector<T>(sel)!;
+  try {
+    panel.open();
+    const next = q<HTMLSelectElement>("#next-passages");
+    deepEqual(Array.from(next.options, o => o.value), ["Vault", "Wait", "Garden"]);
+    equal(q("#outcomes").textContent, "Wait");
+    next.value = "Vault"; panel.refresh();
+    q("#inspect-next").click();
+    equal(page.name, "Gate"); equal(q("pre").textContent, "A hidden room.");
+    const select = q<HTMLSelectElement>("#passages");
+    select.value = "Gate"; select.dispatchEvent(new window.Event("change"));
+    next.value = "Vault"; q("#force-next").click();
+    equal(page.name, "Vault"); equal(q("#next-heading").textContent, "Possible next passages from Vault");
+    deepEqual(journal, ["debug-force-passage/Vault"]);
+  } finally { window.close(); }
+});

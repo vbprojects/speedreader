@@ -52,6 +52,12 @@ function storyPassage(doc: Document, engine: TwineEngine) {
   return Array.from(nodes).reverse().find(node => !node.closest(".transition-out,.passage-out,[hidden]"));
 }
 
+export function renderedDestinations(doc: Document, engine: TwineEngine): string[] {
+  const passage = storyPassage(doc, engine);
+  return Array.from(passage?.querySelectorAll<HTMLElement>("[data-passage], [data-cb-go]") ?? [],
+    node => node.dataset.passage || node.dataset.cbGo || "");
+}
+
 function passageInfo(doc: Document, engine: TwineEngine, node: HTMLElement) {
   const win = doc.defaultView as Window & {
     passage?: { name?: string };

@@ -4,6 +4,12 @@ A running log of setup, findings, and decisions for the speedreader project.
 
 ---
 
+## 2026-12-04 — Inspect and enter alternate Twine branches
+
+- The story debugger lists possible next passages, including destinations behind conditional links and named random choices. Select **Inspect source** to preview a branch or **Force enter passage** to enter it even when its outgoing link is unavailable.
+
+---
+
 ## 2026-12-04 — Uncapped Twine story imports
 
 - Removed the 128 MiB import cap for published Twine HTML, ZIP files, and IFDB downloads. Folder and ZIP imports also accept companion assets without app-imposed limits on file size, total size, or file count.

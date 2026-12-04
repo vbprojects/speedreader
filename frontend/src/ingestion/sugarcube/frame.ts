@@ -157,6 +157,19 @@ import type { TwineEngine } from "../twine-formats";
         const passage = target.getAttribute("data-passage");
         if (engine && passage) { event.preventDefault(); engine.play(passage); }
       });
+      // Harlowe exposes Engine and State to story scripts inside its closure.
+      // Capture only passage navigation in this frame while the engine starts.
+      let harlowe: { enter: (name: string) => void; current: () => string } | undefined;
+      if (engine === "Harlowe" && launch.actions) {
+        document.addEventListener("speedreader:harlowe-ready", event => {
+          harlowe = (event as CustomEvent<typeof harlowe>).detail;
+        }, { once: true });
+        html += '<script role="script" type="text/twine-javascript">' +
+          'if (typeof Engine !== "undefined" && typeof Engine.goToPassage === "function" && typeof State !== "undefined") {' +
+          'document.dispatchEvent(new CustomEvent("speedreader:harlowe-ready", { detail: {' +
+          'enter: function(name) { Engine.goToPassage(name); }, current: function() { return State.passage; }' +
+          '} })); }<' + '/script>';
+      }
       document.write(html);
       document.close();
       // A packaged script in <head> can pause the HTML parser before <body>
@@ -166,7 +179,34 @@ import type { TwineEngine } from "../twine-formats";
       }
       const game = () => engine === "SugarCube" ? (window as Window & { SugarCube?: actionJournal.Runtime }).SugarCube : undefined;
       let current: storyActions.PassageSnapshot | undefined;
-      const passage = () => game()?.State?.passage || current?.name || (current ? `Passage ${current.turn}` : "");
+      const globals = window as Window & {
+        passage?: { name?: string };
+        engine?: { state?: { get(key: string): unknown } };
+        go?: (name: string) => void;
+        story?: { show(name: string): void };
+        state?: { display(name: string): void; history?: { passage?: { title?: string } }[] };
+      };
+      function enterPassage() {
+        switch (engine) {
+          case "Harlowe": return harlowe?.enter;
+          case "Chapbook": return globals.go;
+          case "Snowman": return globals.story?.show?.bind(globals.story);
+          case "Sugarcane": case "Jonah": return globals.state?.display?.bind(globals.state);
+        }
+      }
+      function runtimePassage() {
+        switch (engine) {
+          case "SugarCube": return game()?.State?.passage;
+          case "Harlowe": return harlowe?.current();
+          case "Snowman": return globals.passage?.name;
+          case "Chapbook": {
+            const name = globals.engine?.state?.get("passage.name");
+            return typeof name === "string" ? name : undefined;
+          }
+          case "Jonah": case "Sugarcane": return globals.state?.history?.[0]?.passage?.title;
+        }
+      }
+      const passage = () => runtimePassage() || current?.name || (current ? `Passage ${current.turn}` : "");
       type Action = import("./action-journal").Action;
       let pending: Action | undefined;
       let readerAction = false;
@@ -271,7 +311,8 @@ import type { TwineEngine } from "../twine-formats";
                 try { mutate(); finishAction(); }
                 finally { readerAction = false; pending = undefined; }
               }, () => port.postMessage({ epoch: launch.epoch, type: "debug-closed" }),
-              { css: storyToolsCss, palette: storyTheme(launch.theme ?? "light"), passages: readPassages });
+              { css: storyToolsCss, palette: storyTheme(launch.theme ?? "light"), passages: readPassages,
+                engine, liveTargets: () => storyActions.renderedDestinations(document, engine), currentName: runtimePassage, enter: enterPassage() });
               debug.open();
             } catch (error) { port.postMessage({ epoch: launch.epoch, type: "debug-closed", error: String(error).slice(0, 512) }); }
             return;

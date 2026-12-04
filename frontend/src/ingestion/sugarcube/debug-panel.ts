@@ -1,8 +1,19 @@
 // Bundled into the isolated story frame. Debugging never sends game objects,
 // passage source or executable expressions to the application.
+import type { TwineEngine } from "../twine-formats";
+import { possibleDestinations } from "./passage-destinations";
 import type { PassageSnapshot } from "./story-actions";
 
 interface Passage { name?: string; title?: string; text: string }
+interface DebugPanelOptions {
+  css: string;
+  palette: Record<string, string>;
+  passages: () => Passage[];
+  engine?: TwineEngine;
+  liveTargets?: () => string[];
+  currentName?: () => string | undefined;
+  enter?: (name: string) => void;
+}
 export interface DebugRuntime {
   State: { variables: Record<string, unknown>; temporary: Record<string, unknown>; passage: string; length: number; size: number };
   Story: { filter?(predicate: () => boolean): Passage[]; lookupWith(predicate: () => boolean): Passage[] };
@@ -34,7 +45,7 @@ export function inspectVariable(value: unknown) {
 export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, snapshot: () => PassageSnapshot | undefined,
   choose: (revision: number, id: string) => boolean,
   record: (kind: string, label: string, action: () => void, value?: string) => void, closed: () => void,
-  options?: { css: string; palette: Record<string, string>; passages: () => Passage[] }) {
+  options?: DebugPanelOptions) {
   const host = doc.createElement("div");
   const root = host.attachShadow({ mode: "open" });
   const style = doc.createElement("style");
@@ -48,6 +59,10 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
   <section><h3>Passages</h3><label>Search titles or passage text<input type="search" id="search"></label>
   <label>Matching passages<select id="passages"></select></label>
   <details><summary>Passage source</summary><pre></pre></details><button id="enter">Enter selected passage</button></section>
+  <section><h3 id="next-heading">Possible next passages</h3>
+  <p class="story-note">Force enter skips the outgoing link’s conditions and effects. The destination runs with your current variables. Custom scripts may compute additional destinations.</p>
+  <select id="next-passages" aria-labelledby="next-heading"></select>
+  <div class="story-buttons"><button id="inspect-next">Inspect source</button><button id="force-next">Force enter passage</button></div></section>
   <section><h3 id="current"></h3><div id="outcomes" class="story-buttons"></div></section><output role="status"></output></dialog>`;
   root.prepend(style);
   doc.body.append(host);
@@ -57,11 +72,19 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     if (key === "colorScheme") dialog.style.colorScheme = value;
     else dialog.style.setProperty(key, value);
   }
-  for (const selector of ["nav", "#state", "#enter"]) element(selector).hidden = !game;
+  for (const selector of ["nav", "#state"]) element(selector).hidden = !game;
+  const enter = game ? (name: string) => game.Engine.play(name) : options?.enter;
+  element("#enter").hidden = element("#force-next").hidden = !enter;
+  const nextPassages = element<HTMLSelectElement>("#next-passages");
+  let nextOrigin = "";
   const variables = element<HTMLSelectElement>("#variables"), editor = element<HTMLTextAreaElement>("#value");
   const passages = element<HTMLSelectElement>("#passages"), status = element("output");
   let original = "", editedTurn = -1;
-  let catalog: { name: string; text: string }[] = [];
+  let catalog = new Map<string, string>();
+  const authoredTargets = new Map<string, string[]>();
+  let lastActive: string | undefined;
+  const activeName = () => game?.State.passage || options?.currentName?.() || snapshot()?.name;
+
   const bag = (name: string) => name.startsWith("$") ? (game?.State.variables ?? {}) : (game?.State.temporary ?? {});
   function option(select: HTMLSelectElement, value: string, text: string) {
     const item = doc.createElement("option");
@@ -91,14 +114,38 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     editSelection();
   }
   function preview() {
-    element("pre").textContent = catalog.find(p => p.name === passages.value)?.text ?? "";
+    element("pre").textContent = catalog.get(passages.value) ?? "";
     element<HTMLButtonElement>("#enter").disabled = !passages.value;
+    const origin = passages.value;
+    element("#next-heading").textContent = origin ? "Possible next passages from " + origin : "Possible next passages";
+    if (!authoredTargets.has(origin)) authoredTargets.set(origin, possibleDestinations(origin, catalog, options?.engine ?? "SugarCube"));
+    const targets = new Set(authoredTargets.get(origin));
+    if (origin === activeName()) {
+      for (const name of options?.liveTargets?.() ?? []) if (catalog.has(name)) targets.add(name);
+    }
+    const names = [...targets];
+    const keep = nextOrigin === origin && nextPassages.value;
+    nextOrigin = origin;
+    if (names.length !== nextPassages.options.length || names.some((name, i) => nextPassages.options[i].value !== name)) {
+      nextPassages.replaceChildren();
+      for (const name of names) option(nextPassages, name, name);
+    }
+    if (!names.length) {
+      nextPassages.replaceChildren();
+      option(nextPassages, "", "No known outgoing passages");
+    }
+    nextPassages.value = keep && names.includes(keep) ? keep : names[0] ?? "";
+    nextPassages.size = Math.max(1, Math.min(names.length, 6));
+    nextPassages.disabled = element<HTMLButtonElement>("#inspect-next").disabled =
+      element<HTMLButtonElement>("#force-next").disabled = !names.length;
   }
-  function search() {
+  function search(preferred?: string) {
     const query = element<HTMLInputElement>("#search").value.trim().toLowerCase();
-    const keep = passages.value || game?.State.passage || snapshot()?.name || "";
+    const keep = preferred || passages.value || activeName() || "";
     passages.replaceChildren();
-    for (const p of catalog) if (p.name.toLowerCase().includes(query) || p.text.toLowerCase().includes(query)) option(passages, p.name, p.name);
+    for (const [name, source] of catalog) {
+      if (name.toLowerCase().includes(query) || source.toLowerCase().includes(query)) option(passages, name, name);
+    }
     if (Array.from(passages.options).some(o => o.value === keep)) passages.value = keep;
     preview();
   }
@@ -112,7 +159,10 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
       element<HTMLButtonElement>("#back").disabled = game.State.length <= 1;
       element<HTMLButtonElement>("#forward").disabled = game.State.length >= game.State.size;
     }
-    const name = game?.State.passage ?? snapshot()?.name;
+    const name = activeName();
+    if (lastActive !== name && name && !element<HTMLInputElement>("#search").value && catalog.has(name)) passages.value = name;
+    lastActive = name;
+    preview();
     element("#current").textContent = name ? "Outcomes in " + name : "Current outcomes";
     const list = element("#outcomes"), page = snapshot();
     list.replaceChildren();
@@ -151,22 +201,38 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
   }
   element("#back").onclick = () => navigateHistory("backward");
   element("#forward").onclick = () => navigateHistory("forward");
-  element("#enter").onclick = () => attempt(() => {
-    const name = passages.value;
-    if (!game || !name) return;
-    record("debug-passage", name, () => game.Engine.play(name));
-    listVariables(); refresh();
-  });
+  function jump(name: string, kind: string) {
+    if (!enter || !catalog.has(name)) return;
+    attempt(() => {
+      record(kind, name, () => enter(name));
+      element<HTMLInputElement>("#search").value = "";
+      search(name);
+      listVariables(); refresh();
+    });
+  }
+  element("#enter").onclick = () => jump(passages.value, "debug-passage");
+  element("#force-next").onclick = () => jump(nextPassages.value, "debug-force-passage");
+  element("#inspect-next").onclick = () => {
+    const name = nextPassages.value;
+    if (!catalog.has(name)) return;
+    element<HTMLInputElement>("#search").value = "";
+    search(name);
+    element<HTMLDetailsElement>("details").open = true;
+    passages.focus();
+  };
   element("#query").oninput = listVariables;
   variables.onchange = editSelection;
-  element("#search").oninput = search;
+  element("#search").oninput = () => search();
   passages.onchange = preview;
   element("#close").onclick = () => dialog.close();
   dialog.onclose = closed;
   for (const type of ["keydown", "keyup", "click", "change"]) root.addEventListener(type, event => event.stopPropagation());
   return { host, refresh, close: () => dialog.close(), open() {
-    catalog = (game ? game.Story.filter?.(() => true) ?? game.Story.lookupWith(() => true) : options?.passages() ?? [])
+    const all = (game ? game.Story.filter?.(() => true) ?? game.Story.lookupWith(() => true) : options?.passages() ?? [])
       .map(p => ({ name: (p.name ?? p.title)!, text: p.text })).sort((a,b) => a.name.localeCompare(b.name));
+    catalog = new Map(all.map(p => [p.name, p.text]));
+    authoredTargets.clear();
+    lastActive = undefined;
     dialog.showModal();
     status.textContent = "";
     listVariables(); search(); refresh(); element(game ? "#query" : "#search").focus();
