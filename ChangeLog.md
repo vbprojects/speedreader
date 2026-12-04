@@ -4,6 +4,12 @@ A running log of setup, findings, and decisions for the speedreader project.
 
 ---
 
+## 2026-12-04 — KittenTTS 2 Nano WebGPU audio
+
+- Fixed distorted speech with Nano FP32 by preserving its decoder’s channel layout on WebGPU. Existing voice downloads work with the fix.
+
+---
+
 ## 2026-12-04 — Inspect and enter alternate Twine branches
 
 - The story debugger lists possible next passages, including destinations behind conditional links and named random choices. Select **Inspect source** to preview a branch or **Force enter passage** to enter it even when its outgoing link is unavailable.

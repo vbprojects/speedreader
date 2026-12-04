@@ -42,7 +42,7 @@ worker.onmessage = async ({ data }) => {
       }
       piper = data.kind === "piper" ? JSON.parse(new TextDecoder().decode(data.voice)) as PiperConfig : null;
       voice = piper ? new Float32Array() : new Float32Array(data.voice);
-      worker.postMessage({ type: "initialized", id: data.id, provider: data.provider, milliseconds: performance.now() - start });
+      worker.postMessage({ type: "initialized", id: data.id, provider: typeof data.provider === "string" ? data.provider : data.provider.name, milliseconds: performance.now() - start });
     } else if (data.type === "synthesize") {
       if (!session || !voice) throw new Error("Voice is not initialized");
       const { phonemeIds: ids, pacing, identity } = data.request;

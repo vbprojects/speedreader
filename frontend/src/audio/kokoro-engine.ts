@@ -88,9 +88,13 @@ export class KokoroEngine implements SpeechProducer {
         if (this.piper && this.selectedVoice !== "piper_lessac") model = exposePiperDurations(model);
         if (this.disposed) throw new Error("Engine disposed during initialization");
         const kind = this.piper ? "piper" : kitten?.family.version === "2" ? "kitten2" : kitten ? "kitten" : "kokoro";
-        const reply = await client.initialize(model, voice, this.runtimeUrl, provider, kind, weights);
+        // Nano's decoder convolutions produce distorted PCM with ORT WebGPU's
+        // default channels-last layout. Keep the graph's channels-first layout.
+        const executionProvider = provider === "webgpu" && kitten?.family.id === "kitten2_nano"
+          ? { name: provider, preferredLayout: "NCHW" } as const : provider;
+        const reply = await client.initialize(model, voice, this.runtimeUrl, executionProvider, kind, weights);
         if (reply.type !== "initialized") throw new Error("Unexpected initialization response");
-        this.provider = provider; this.initializationMilliseconds = reply.milliseconds;
+        this.provider = reply.provider; this.initializationMilliseconds = reply.milliseconds;
         return;
       } catch (error) { client.dispose(); this.client = null; failure = error; if (this.disposed) break; }
     }
