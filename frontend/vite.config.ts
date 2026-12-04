@@ -26,6 +26,8 @@ export default defineConfig(async () => ({
             return `const ${name} = (() => { const exports = {}; ${code}\nreturn exports; })();\n`;
           }
           const script = "(() => {\n" + inlineModule("storageProtocol", "storage-protocol.ts")
+            + inlineModule("actionJournal", "action-journal.ts")
+            + inlineModule("storyActions", "story-actions.ts")
             + inlineModule("storageFrame", "storage-frame.ts")
             + ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText + "\n})();";
           return [{ tag: "script", children: script, injectTo: "body" as const }];

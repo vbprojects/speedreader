@@ -1,5 +1,7 @@
 // Standalone classic script in the opaque-origin story document. No app imports.
+declare const actionJournal: typeof import("./action-journal");
 declare const storageProtocol: typeof import("./storage-protocol");
+declare const storyActions: typeof import("./story-actions");
 declare const storageFrame: typeof import("./storage-frame");
 (() => {
   if (window === parent) return;
@@ -38,6 +40,7 @@ declare const storageFrame: typeof import("./storage-frame");
     session: Entries;
     assets: { path: string; mimeType: string; data: ArrayBuffer }[];
     entryPath?: string;
+    actions?: boolean;
   }
 
   function boot(event: MessageEvent<Launch>) {
@@ -48,7 +51,7 @@ declare const storageFrame: typeof import("./storage-frame");
     const port = event.ports[0];
     const launch = event.data;
     try {
-      const bridge = storageFrame.createStorageBridge(storageProtocol, port, storageProtocol.parseSnapshot(launch), launch.epoch);
+      const bridge = storageFrame.createStorageBridge(storageProtocol, port, storageProtocol.parseSnapshot(launch), launch.epoch, undefined, actionJournal.PREFIX);
       Object.defineProperty(window, "localStorage", { value: bridge.local });
       Object.defineProperty(window, "sessionStorage", { value: bridge.session });
       // Open before installing story listeners: document.open removes listeners
@@ -146,13 +149,109 @@ declare const storageFrame: typeof import("./storage-frame");
       });
       document.write(html);
       document.close();
+      const game = () => (window as Window & { SugarCube?: import("./action-journal").Runtime }).SugarCube;
+      const passage = () => game()?.State?.passage ?? "";
+      type Action = import("./action-journal").Action;
+      let pending: Action | undefined;
+      let readerAction = false;
+      let lastPassage = "";
+      function report(problem: unknown) {
+        port.postMessage({ epoch: launch.epoch, type: "journal-error", message: String(problem).slice(0, 512) });
+      }
+      function finishAction() {
+        if (!pending) return;
+        const action = pending;
+        pending = undefined;
+        action.after = passage();
+        lastPassage = action.after;
+        let checkpoint: string | undefined;
+        try { checkpoint = actionJournal.nativeCheckpoint(game()); }
+        catch (error) { report(error); }
+        try { actionJournal.appendAction(bridge.journal, action, checkpoint); }
+        catch (error) {
+          // If the native checkpoint alone exceeds the budget, retain the
+          // action and invalidate the stale checkpoint in one smaller commit.
+          if (checkpoint && error instanceof DOMException && error.name === "QuotaExceededError") {
+            try { actionJournal.appendAction(bridge.journal, action); }
+            catch (logError) { report(logError); return; }
+          }
+          report(error);
+        }
+      }
+      function begin(source: Action["source"], kind: string, label: string, value?: string, control?: string) {
+        finishAction();
+        pending = { source, kind, label, control, value, time: Date.now(), before: passage(), after: "" };
+      }
+      // Trusted events cover direct play in Twine. Reader commands record
+      // their own semantic response and may dispatch multiple DOM events.
+      function direct(event: Event) {
+        if (readerAction || !event.isTrusted || !passage()) return;
+        const el = event.composedPath().find(node => node instanceof HTMLElement) as HTMLElement | undefined;
+        if (!el) return;
+        const target = el.closest<HTMLElement>("button,a,input,textarea,select,[role=button],[role=link],[data-passage]") ?? el;
+        const field = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+        const value = event.type === "change" && field && !target.matches("[type=password],[type=file]") ? target.value : undefined;
+        begin("twine", event instanceof KeyboardEvent ? "key:" + event.key : event.type, (target.getAttribute("aria-label") || target.title || target.textContent || target.id || target.tagName).trim().slice(0, 1024), value, target.id || target.dataset.passage);
+        const started = pending;
+        window.setTimeout(() => { if (pending === started) finishAction(); }, 0);
+      }
+      // Record keyboard-operated custom controls without collecting typed characters.
+      document.addEventListener("keydown", event => {
+        if (event.isTrusted && !event.repeat && !event.isComposing && ["Enter", " ", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+          && !(event.target instanceof Element && event.target.closest("input,textarea,[contenteditable]"))) direct(event);
+      }, true);
+      for (const type of ["click", "change", "submit"]) document.addEventListener(type, direct, true);
+      // Flush a direct click before the parent takes a recovery snapshot or drains.
+      port.addEventListener("message", ({ data }) => {
+        if (data?.epoch === launch.epoch && ["export", "drain", "flush"].includes(data.type)) finishAction();
+      }, { capture: true });
+      if (launch.actions === true) {
+        let current: import("./story-actions").PassageSnapshot | undefined;
+        const act = storyActions.installStoryActions(document, snapshot => {
+          current = snapshot;
+          port.postMessage({ epoch: launch.epoch, type: "passage", snapshot });
+        });
+        port.addEventListener("message", ({ data }) => {
+          if (data?.epoch !== launch.epoch || data.type !== "story-action") return;
+          const control = current?.controls.find(c => c.id === data.id);
+          begin("reader", data.value !== undefined ? "text-input" : data.id === "view-sidebar" ? "sidebar" : "activate",
+            control?.label ?? data.id, data.value, data.id);
+          readerAction = true;
+          let accepted = false;
+          try { accepted = act(data.revision, data.id, data.value); }
+          finally {
+            readerAction = false;
+            if (accepted) finishAction(); else pending = undefined;
+          }
+          port.postMessage({ epoch: launch.epoch, type: "action-result", requestId: data.requestId, accepted });
+        });
+      }
       const startup = window.setInterval(() => {
         if ("SugarCube" in window) {
           clearInterval(startup);
           // Reloading a written srcdoc is browser-dependent. Restart the trusted
           // host after SugarCube resets its session, retaining its named slots.
           const runtime = window as Window & { jQuery?: (doc: Document) => { on(name: string, fn: () => void): void } };
+          function trackPassage() {
+            const next = passage();
+            if (!next || readerAction || pending || next === lastPassage) return;
+            if (lastPassage) {
+              // Timed macros and custom scripts may navigate after the input handler returns.
+              begin("twine", "navigation", next);
+              pending!.before = lastPassage;
+              finishAction();
+            } else {
+              lastPassage = next;
+              try {
+                const checkpoint = actionJournal.nativeCheckpoint(game());
+                bridge.journal.commit(checkpoint ? [] : ["native"], checkpoint ? [["native", checkpoint]] : []);
+              } catch (error) { report(error); }
+            }
+          }
+          runtime.jQuery?.(document).on(":passageend", trackPassage);
+          trackPassage();
           runtime.jQuery?.(document).on(":enginerestart", () => {
+            finishAction();
             bridge.restart();
           });
           port.postMessage(storageProtocol.envelope(launch.epoch, { type: "started" }));

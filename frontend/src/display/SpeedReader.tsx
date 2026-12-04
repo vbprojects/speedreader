@@ -961,6 +961,7 @@ export function SpeedReader({ layouts, pauseRequest, audio, stream, pacing, conf
       <div key={interaction.id} ref={focused ? focusedInteractionRef : undefined}>
         <InlineInteraction
           interaction={interaction}
+          centered={viewMode === "read-along"}
           record={record}
           theme={theme}
           busy={interactionBusy && focused}

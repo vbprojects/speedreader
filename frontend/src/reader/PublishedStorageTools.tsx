@@ -1,3 +1,5 @@
+import { readJournal } from "../ingestion/sugarcube/action-journal";
+import { parseSnapshot } from "../ingestion/sugarcube/storage-protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Area, Snapshot } from "../ingestion/sugarcube/storage-protocol";
 import { allRecoveryEntries, downloadRecovery, inspectRecoverySnapshot, readRecoveryFile, selectedRecovery, snapshotForReplacement, type RecoveryCandidate, type RecoverySelection } from "./storage-recovery";
@@ -35,6 +37,20 @@ export function PublishedStorageTools({ sourceHash, getStored, getLive, replaceS
     try { await action(); } catch (cause) { if (mounted.current) setError(cause instanceof Error ? cause.message : "The storage action failed."); }
     finally { operation.current = false; if (mounted.current) setBusy(false); }
   }
+  async function exportJournal(native: boolean) {
+    const snapshot = getLive ? await getLive() : parseSnapshot((await getStored()).snapshot);
+    const journal = readJournal(snapshot.local);
+    if (!journal.actions.length && !journal.checkpoint) throw new Error("No recorded actions yet. Play a choice and try again.");
+    const content = native ? journal.checkpoint : JSON.stringify({ version: 1, sourceHash, actions: journal.actions });
+    if (!content) throw new Error("SugarCube did not provide a native save for the latest action.");
+    const url = URL.createObjectURL(new Blob([content], { type: native ? "text/plain" : "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = native ? sourceHash + ".save" : sourceHash + "-actions.json";
+    document.body.append(link); link.click(); link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    setNotice(`Exported ${native ? "SugarCube save" : "history"} after ${journal.actions.length} recorded actions.`);
+  }
   async function refresh() {
     const results = await Promise.allSettled([readStorageStatus(), Promise.resolve().then(getBudget)]);
     if (!mounted.current) return;
@@ -71,7 +87,9 @@ export function PublishedStorageTools({ sourceHash, getStored, getLive, replaceS
     </section>
     <section aria-label="Save recovery">
       <h2>Export or recover saves</h2>
-      <p>Exports contain the exact saved strings for this story. Imports replace its published saves after review. Native-reader progress is kept separately.</p>
+      <button disabled={busy} onClick={() => void run(() => exportJournal(true))}>Export SugarCube save</button>{" "}
+      <button disabled={busy} onClick={() => void run(() => exportJournal(false))}>Export action history</button>
+      <p>Load the .save file in the original SugarCube game. The action history lists recorded inputs and passage changes in order. For a Speedreader backup, export saved data or this session.</p>
       <button disabled={busy} onClick={() => void run(async () => {
         const saved = await getStored();
         if (!mounted.current) return;

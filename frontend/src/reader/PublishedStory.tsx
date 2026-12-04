@@ -7,9 +7,21 @@ import { createPublishedSession, type PublishedSession, type PublishedSessionSta
 import { PublishedStorageTools } from "./PublishedStorageTools";
 import { acquireStoryAdvisory, type StoryAdvisoryStatus } from "./story-session";
 
+import { StoryWordStream } from "./StoryWordStream";
+import { validPassage, type PassageSnapshot } from "../ingestion/sugarcube/story-actions";
+import type { InteractionResponse } from "../interactions/types";
+import type { GlobalSettings } from "../settings/types";
+
 const initialStatus: PublishedSessionStatus = { saving: false, error: "", retryable: false, blocked: false };
 
-export function PublishedStory({ bookId, library, onBack }: { bookId: string; library: LibraryStore; onBack: () => void }) {
+export function PublishedStory({ bookId, library, onBack, settings, actions = false }: { settings: GlobalSettings; actions?: boolean; bookId: string; library: LibraryStore; onBack: () => void }) {
+  const [reading, setReading] = useState(actions);
+  const [viewMode, setViewMode] = useState(settings.viewMode);
+  const [passage, setPassage] = useState<PassageSnapshot>();
+  const [journalError, setJournalError] = useState("");
+  const [sidebarError, setSidebarError] = useState("");
+  const cursor = useRef({ turn: -1, index: 0 });
+  const command = useRef<(snapshot: PassageSnapshot, response: InteractionResponse) => Promise<void>>(undefined);
   const mount = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState(initialStatus);
   const [leaving, setLeaving] = useState(false);
@@ -31,6 +43,11 @@ export function PublishedStory({ bookId, library, onBack }: { bookId: string; li
     let frame: HTMLIFrameElement | undefined, port: MessagePort | undefined;
     let connect: ((event: MessageEvent) => void) | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let previousPassage: PassageSnapshot | undefined;
+    let requestId = 0;
+    let reply: ((ok: boolean) => void) | undefined;
+    setPassage(undefined); setSidebarError(""); setJournalError("");
+    cursor.current = { turn: -1, index: 0 };
     let currentStatus = initialStatus;
     setStatus(initialStatus); setLeaving(false); setRecovery(false); setConnected(false); setOccupied(false); setSourceHash(undefined);
     function changed(next: PublishedSessionStatus) {
@@ -83,18 +100,55 @@ export function PublishedStory({ bookId, library, onBack }: { bookId: string; li
           drained: () => { if (active) onBackRef.current(); },
           restarted: latest => {
             if (!active || thisPort !== port) return;
+            reply?.(false); previousPassage = undefined; setPassage(undefined); cursor.current = { turn: -1, index: 0 };
             saved = latest; writer.dispose(); session.current = undefined; port = undefined;
             setConnected(false); if (frame) { frame.inert = false; startTimeout(); frame.src = url; }
           },
+        });
+        command.current = (snapshot, response) => new Promise<void>((resolve, reject) => {
+          if (reply || currentStatus.blocked || port !== thisPort) { reject(new Error("Story is busy.")); return; }
+          const timer = setTimeout(() => reply?.(false), 3000);
+          reply = ok => {
+            clearTimeout(timer); reply = undefined;
+            if (ok) resolve(); else reject(new Error("The story changed or did not answer. Try the current action or open Twine."));
+          };
+          thisPort.postMessage({ epoch, type: "story-action", requestId: ++requestId, revision: snapshot.revision,
+            id: response.kind === "single-choice" ? response.optionId : response.interactionId,
+            value: response.kind === "text-input" ? response.value : undefined });
         });
         session.current = writer;
         thisPort.onmessage = event => {
           if (!active || thisPort !== port) return;
           if (event.ports.length) { writer.dispose(); changed({ saving: false, retryable: false, blocked: true, error: "Unexpected port in story message." }); return; }
-          writer.receive(event.data);
+          const data = event.data;
+          if (data?.epoch === epoch && data.type === "journal-error") {
+            setJournalError(String(data.message).slice(0, 512)); return;
+          }
+          if (data?.epoch === epoch && data.type === "passage") {
+            const next = data.snapshot;
+            if (!validPassage(next)) return;
+            if (next.turn === previousPassage?.turn && previousPassage.text !== next.text) {
+              const before = previousPassage.text.trim().split(/\s+/);
+              const after = next.text.trim().split(/\s+/);
+              let prefix = 0;
+              while (prefix < before.length && before[prefix] === after[prefix]) prefix++;
+              // An explicit reveal starts at its new words. A timed update
+              // keeps the cursor unless the story rewrote already-read text.
+              if (next.sidebar !== "open") cursor.current = { turn: next.turn, index: reply ? prefix : Math.min(cursor.current.index, prefix) };
+            }
+            previousPassage = next;
+            setSidebarError("");
+            setPassage(next);
+            return;
+          }
+          if (data?.epoch === epoch && data.type === "action-result") {
+            if (data.requestId === requestId) reply?.(data.accepted === true);
+            return;
+          }
+          writer.receive(data);
         };
         thisPort.onmessageerror = () => { writer.dispose(); changed({ saving: false, retryable: false, blocked: true, error: "Story message could not be decoded." }); };
-        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, html: source.html, assets: source.assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
+        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, actions: true, html: source.html, assets: source.assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
       };
       window.addEventListener("message", connect);
       frame.src = url; mount.current?.appendChild(frame); startTimeout();
@@ -106,12 +160,12 @@ export function PublishedStory({ bookId, library, onBack }: { bookId: string; li
       }
     });
     return () => {
-      active = false; clearTimeout(timeout);
+      active = false; reply?.(false); command.current = undefined; clearTimeout(timeout);
       document.removeEventListener("visibilitychange", visibility); window.removeEventListener("pagehide", pagehide);
       if (connect) window.removeEventListener("message", connect);
       session.current?.dispose(); session.current = undefined; port?.close(); frame?.remove(); lock.stop();
     };
-  }, [library, bookId, generation, allowConcurrent]);
+  }, [library, bookId, generation, allowConcurrent, actions]);
 
   async function replaceStored(snapshot: Snapshot, expected: string | null) {
     if (!sourceHash) throw new Error("Story source is missing.");
@@ -126,7 +180,16 @@ export function PublishedStory({ bookId, library, onBack }: { bookId: string; li
   }
   return <main style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
     <header><button onClick={() => back.current()}>← Library</button>{" "}
+      {connected && <button onClick={() => setReading(value => !value)}>{reading ? "Open Twine" : "Read as wordstream"}</button>}{" "}
+      {connected && reading && passage?.sidebar && <button type="button" disabled={status.blocked || leaving}
+        aria-pressed={passage.sidebar === "open"} onClick={async () => {
+          try {
+            await command.current?.(passage, { schemaVersion: 1, kind: "continue", interactionId: "view-sidebar" });
+          } catch (error) { setSidebarError(String(error)); }
+        }}>{passage.sidebar === "open" ? "Return to passage" : "View sidebar"}</button>}
+      {sidebarError && <span role="alert">{sidebarError}</span>}
       {(status.saving || leaving) && <span role="status">{leaving ? "Finishing saves…" : "Saving…"}</span>}</header>
+    {journalError && <p role="alert">Story action save problem: {journalError}</p>}
     {occupied && <section role="alert" style={{ padding: ".75rem" }}>
       <p>This story is open in another tab. Close it there, then reopen here to use the latest save.</p>
       <button onClick={() => setGeneration(value => value + 1)}>Check again</button>{" "}
@@ -146,6 +209,19 @@ export function PublishedStory({ bookId, library, onBack }: { bookId: string; li
       getLive={connected ? () => session.current?.exportLive() ?? Promise.reject(new Error("The session has closed.")) : undefined}
       getBudget={() => library.getPublishedStorageUsage()} replaceStored={replaceStored}
       onImported={() => setGeneration(value => value + 1)} />}
-    <div ref={mount} style={{ flex: 1, minHeight: 0 }} />
+    <div ref={mount} aria-hidden={reading || undefined} inert={reading}
+      style={reading ? { position: "fixed", left: "-110vw", width: "100vw", height: "90vh" } : { flex: 1, minHeight: 0 }} />
+    {reading && connected && !status.blocked && <div style={{ flex: 1, minHeight: 0 }}>
+      {passage ? <StoryWordStream key={passage.turn + ":" + passage.revision} passage={passage} settings={settings}
+        viewMode={viewMode} setViewMode={setViewMode}
+        initialIndex={cursor.current.turn === passage.turn ? cursor.current.index : 0}
+        position={index => { if (passage.sidebar !== "open") cursor.current = { turn: passage.turn, index }; }}
+        submit={async response => {
+          const target = response.kind === "single-choice" ? response.optionId : response.interactionId;
+          if (passage.controls.find(control => control.id === target)?.openTwine) { setReading(false); return; }
+          if (!command.current) throw new Error("Story session has closed.");
+          await command.current(passage, response);
+        }} /> : <p>Waiting for a passage. You can also open Twine.</p>}
+    </div>}
   </main>;
 }

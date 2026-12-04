@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { LibraryStore } from "../library/store";
-import type { Theme } from "../settings/types";
+import type { GlobalSettings, Theme } from "../settings/types";
 import { PublishedStory } from "./PublishedStory";
 import { TextInputInteraction } from "../interactions/TextInputInteraction";
 import { ContinueInteraction } from "../interactions/ContinueInteraction";
@@ -8,16 +8,17 @@ import { readStory, restore, respond, start, checkpoint, type Story } from "../i
 
 type Session = ReturnType<typeof restore> & { story: Story; hash: string; title: string }
 
-interface StoryReaderProps { library: LibraryStore; bookId: string; theme: Theme; onBack: () => void }
+interface StoryReaderProps { settings: GlobalSettings; library: LibraryStore; bookId: string; theme: Theme; onBack: () => void }
 
 export function StoryReader(props: StoryReaderProps) {
-  const [mode, setMode] = useState<"published" | "native">();
-  if (mode === "published") return <PublishedStory {...props} />;
+  const [mode, setMode] = useState<"published" | "actions" | "native">();
+  if (mode === "published" || mode === "actions") return <PublishedStory {...props} actions={mode === "actions"} />;
   if (mode === "native") return <NativeStory {...props} />;
   return <main style={{ maxWidth: "42rem", padding: "1rem", margin: "auto" }}>
     <button onClick={props.onBack}>← Library</button>
     <h1>Open SugarCube story</h1>
-    <p>The published story runs the author’s JavaScript, macros, and interface. Open stories from authors you trust.</p>
+    <p>Read each passage as a wordstream and use reader actions to play. You can switch to the original interface at any time. Both views run the author’s scripts in an isolated frame.</p>
+    <button onClick={() => setMode("actions")}>Read as wordstream</button>{" "}
     <button onClick={() => setMode("published")}>Play published story</button>
     <p>The native action reader supports declarative passages and keeps its own reading position.</p>
     <button onClick={() => setMode("native")}>Read with native actions</button>

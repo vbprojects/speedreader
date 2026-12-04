@@ -581,7 +581,7 @@ export default function ReaderApp() {
 
   // ---- Render ----
   if (openStream && openBookId && readerSettings) {
-    if (activeSourceFormat === "sugarcube-2-runtime") return <StoryReader key={openBookId} bookId={openBookId} library={library} theme={readerSettings.theme} onBack={handleBack} />;
+    if (activeSourceFormat === "sugarcube-2-runtime") return <StoryReader settings={readerSettings} key={openBookId} bookId={openBookId} library={library} theme={readerSettings.theme} onBack={handleBack} />;
     return (
       <ReaderScreen
         key={openBookId}

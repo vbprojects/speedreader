@@ -4,6 +4,15 @@ A running log of setup, findings, and decisions for the speedreader project.
 
 ---
 
+## 2026-12-03 — SugarCube wordstreams and portable saves
+
+- Added **Read as wordstream** for published SugarCube games. Rendered passages become reader text, choices, and input actions. Players can open the story sidebar or switch to the original Twine interface in the same session.
+- Centered action cards horizontally in **Read along**, including passages containing only actions.
+- Added an ordered action journal for wordstream and direct Twine play. **Save storage and recovery** can export the action history as JSON and the latest native SugarCube checkpoint as a `.save` file.
+- Verified a complete route through *The Second Sight: Dead Reckoning* in Chromium, passage restoration after reload, and loading an exported save in the standalone game. Lint, typecheck, the production build, and all 337 frontend tests passed.
+
+---
+
 ## 2026-11-27 — Offline SugarCube stories and save recovery
 
 - Added **Play published story** for imported SugarCube 2 HTML and ZIP stories, including Twine 1 and Twine 2 exports. The author's bundled engine runs in a sandboxed frame with its original interface, macros, widgets, story JavaScript, styles, media, history, and save APIs. Packaged assets work offline; external services still require network access and browser permissions.

@@ -14,6 +14,7 @@ export function createStorageBridge(
   initial: Protocol.Snapshot,
   epoch: string,
   injectedClock?: BridgeClock,
+  privatePrefix?: string,
 ) {
   if (!p.validToken(epoch)) throw new p.StoryProtocolError();
   // Keep independent arrays: callers cannot mutate the acknowledged baseline.
@@ -119,28 +120,45 @@ export function createStorageBridge(
   }
   /* eslint-disable prefer-rest-params -- Preserve Storage method arity and distinguish missing from explicitly undefined arguments. */
   function storage(values: InstanceType<typeof p.BoundedArea>): Storage {
+    const hidden = (key: string) => values === local && !!privatePrefix && key.startsWith(privatePrefix);
+    const keys = () => values.keys().filter(key => !hidden(key));
     const api: Storage = {
-      get length() { return values.size; },
+      get length() { return privatePrefix && values === local ? keys().length : values.size; },
       key(index: number) {
         required(arguments, 1);
         // Web IDL unsigned long: truncation, modulo 2^32, NaN/Infinity => 0.
         // Unary + also rejects BigInt/Symbol, unlike Number(...).
-        return values.keys()[(+index) >>> 0] ?? null;
+        return keys()[(+index) >>> 0] ?? null;
       },
-      getItem(key: string) { required(arguments, 1); return values.get(domString(key)) ?? null; },
+      getItem(key: string) {
+        required(arguments, 1);
+        const name = domString(key);
+        return hidden(name) ? null : values.get(name) ?? null;
+      },
       setItem(key: string, value: string) {
         required(arguments, 2); checkWritable();
-        changed(values.set(domString(key), domString(value)));
+        const name = domString(key);
+        if (hidden(name)) throw new Error("Reserved storage key.");
+        changed(values.set(name, domString(value)));
       },
-      removeItem(key: string) { required(arguments, 1); checkWritable(); changed(values.remove(domString(key))); },
-      clear() { checkWritable(); changed(values.clear()); },
+      removeItem(key: string) {
+        required(arguments, 1); checkWritable();
+        const name = domString(key);
+        if (!hidden(name)) changed(values.remove(name));
+      },
+      clear() {
+        checkWritable();
+        if (privatePrefix && values === local) {
+          for (const key of keys()) changed(values.remove(key));
+        } else changed(values.clear());
+      },
     };
     return new Proxy(api, {
       get(target, key, receiver) {
-        if (typeof key === "string" && !(key in target)) return values.get(key);
+        if (typeof key === "string" && !(key in target)) return hidden(key) ? undefined : values.get(key);
         return Reflect.get(target, key, receiver);
       },
-      has(target, key) { return key in target || (typeof key === "string" && values.has(key)); },
+      has(target, key) { return key in target || (typeof key === "string" && !hidden(key) && values.has(key)); },
       set(target, key, value) {
         if (typeof key === "symbol") return Reflect.set(target, key, value);
         api.setItem(key, value); return true;
@@ -154,10 +172,10 @@ export function createStorageBridge(
         if (typeof key === "symbol") return Reflect.deleteProperty(target, key);
         api.removeItem(key); return true;
       },
-      ownKeys(target) { return [...values.keys().filter(key => !(key in target)), ...Object.getOwnPropertySymbols(target)]; },
+      ownKeys(target) { return [...keys().filter(key => !(key in target)), ...Object.getOwnPropertySymbols(target)]; },
       getOwnPropertyDescriptor(target, key) {
         if (typeof key === "symbol") return Reflect.getOwnPropertyDescriptor(target, key);
-        if (!(key in target) && values.has(key)) return { configurable: true, enumerable: true, writable: true, value: values.get(key) };
+        if (!(key in target) && !hidden(key) && values.has(key)) return { configurable: true, enumerable: true, writable: true, value: values.get(key) };
       },
       // A non-extensible Proxy target would invalidate named-property traps.
       preventExtensions() { return false; },
@@ -167,5 +185,19 @@ export function createStorageBridge(
   function dispose() {
     disposed = true; clearTimer(); port.onmessage = null; closePort();
   }
-  return { local: storage(local), session: storage(session), flush: () => pump("urgent"), restart, dispose };
+  // Validate the resulting area before mutating any run. The storage pump
+  // observes the whole merge and native checkpoint in a single delta.
+  const journal = {
+    get(key: string) { return privatePrefix ? local.get(privatePrefix + key) : undefined; },
+    commit(remove: string[], put: Protocol.Entries) {
+      checkWritable();
+      if (!privatePrefix) throw new Error("Journal storage is unavailable.");
+      const trial = new p.BoundedArea(local.snapshot());
+      for (const key of remove) trial.remove(privatePrefix + key);
+      for (const [key, value] of put) trial.set(privatePrefix + key, value);
+      for (const key of remove) changed(local.remove(privatePrefix + key));
+      for (const [key, value] of put) changed(local.set(privatePrefix + key, value));
+    },
+  };
+  return { journal, local: storage(local), session: storage(session), flush: () => pump("urgent"), restart, dispose };
 }

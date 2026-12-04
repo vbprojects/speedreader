@@ -15,6 +15,7 @@ export function InlineInteraction({
   error,
   editing = false,
   active = false,
+  centered = false,
   onSubmit,
   onEdit,
   onCancelEdit,
@@ -27,6 +28,7 @@ export function InlineInteraction({
   editing?: boolean;
   /** Move keyboard focus into this inline action when it becomes blocking. */
   active?: boolean;
+  centered?: boolean;
   onSubmit: (response: InteractionResponse) => Promise<void> | void;
   onEdit?: () => void;
   onCancelEdit?: () => void;
@@ -41,12 +43,14 @@ export function InlineInteraction({
       ?.focus();
   }, [active, interaction.id]);
 
+  const layout = centered ? { maxWidth: 480, margin: "22px auto", boxSizing: "border-box" as const } : { margin: "22px 0" };
+
   if (record && !editing) {
     const mutable = interaction.editPolicy === "mutable";
     return (
       <div
         data-interaction-id={interaction.id}
-        style={{ margin: "22px 0", padding: "14px 16px", borderLeft: `3px solid ${t.highlight}`, color: t.fg, background: t.panel, borderRadius: 8 }}
+        style={{ ...layout, padding: "14px 16px", borderLeft: `3px solid ${t.highlight}`, color: t.fg, background: t.panel, borderRadius: 8 }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span style={{ flex: 1, lineHeight: 1.5 }}>{formatResolvedInteraction(interaction, record)}</span>
@@ -68,7 +72,7 @@ export function InlineInteraction({
     <button type="button" onClick={onCancelEdit} disabled={busy} style={{ minHeight: 36, marginTop: 10, padding: "6px 10px", border: `1px solid ${t.border}`, borderRadius: 8, background: t.bg, color: t.fg, cursor: busy ? "wait" : "pointer" }}>Cancel edit</button>
   ) : null;
   return (
-    <div ref={containerRef} style={{ margin: "22px 0" }} onClick={(event) => event.stopPropagation()}>
+    <div ref={containerRef} style={layout} onClick={(event) => event.stopPropagation()}>
       {resolvedInput && <TextInputInteraction interaction={resolvedInput} theme={theme} busy={busy} error={error} inline onSubmit={submit} />}
       {interaction.kind === "single-choice" && <ChoiceInteraction interaction={interaction} theme={theme} busy={busy} error={error} inline onSubmit={submit} />}
       {interaction.kind === "continue" && <ContinueInteraction interaction={interaction} theme={theme} busy={busy} error={error} inline onSubmit={submit} />}
