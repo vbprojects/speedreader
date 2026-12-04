@@ -9,14 +9,21 @@ test("debugger searches values and passage source and dispatches the selected li
   const doc = window.document;
   window.HTMLDialogElement.prototype.showModal = function() { this.open = true; };
   let page: PassageSnapshot = { turn: 1, revision: 1, text: "Hello", controls: [] };
-  const state = { passage: "Home", variables: { hero: { name: "Ada" } }, temporary: { score: 12 } };
+  const state = { length: 1, size: 1, passage: "Home", variables: { hero: { name: "Ada" } }, temporary: { score: 12 } };
   const events: string[] = [];
   const panel = createDebugPanel(doc, {
     State: state,
     Story: { lookupWith: () => [{ title: "Home", text: "Hello" }, { title: "Fork", text: "The road splits." }] },
     Engine: { play(title) {
+      state.length = state.size = 2;
       state.passage = title;
       page = { ...page, turn: 2, revision: 2, controls: [{ id: "c1", label: "Left" }, { id: "c2", label: "Right" }] };
+    }, backward() {
+      state.length = 1; state.passage = "Home"; state.temporary.score = 12;
+      return true;
+    }, forward() {
+      state.length = 2; state.passage = "Fork"; state.temporary.score = 36;
+      return true;
     } },
   }, () => page, (revision, id) => { events.push(revision + "/" + id); return true; },
   (kind, _label, fn) => { fn(); events.push(kind); }, () => {});
@@ -27,6 +34,8 @@ test("debugger searches values and passage source and dispatches the selected li
   }
   try {
     panel.open();
+    equal(q<HTMLButtonElement>("#back").disabled, true);
+    equal(q<HTMLButtonElement>("#forward").disabled, true);
     search("#query", "ada"); equal(q<HTMLSelectElement>("#variables").value, "$hero");
     search("#query", "12"); equal(q<HTMLSelectElement>("#variables").value, "_score");
     q<HTMLTextAreaElement>("#value").value = "invalid"; q("#apply").click();
@@ -39,7 +48,17 @@ test("debugger searches values and passage source and dispatches the selected li
     search("#search", "ROAD"); equal(q<HTMLSelectElement>("#passages").value, "Fork");
     q("#enter").click(); equal(state.passage, "Fork");
     q("#outcomes button:nth-child(2)").click();
-    deepEqual(events, ["debug-variable", "debug-passage", "2/c2", "debug-outcome"]);
+    equal(q<HTMLButtonElement>("#back").disabled, false);
+    q("#back").click();
+    equal(q("#current").textContent, "Outcomes in Home");
+    equal(q<HTMLTextAreaElement>("#value").value, "12");
+    equal(q<HTMLButtonElement>("#back").disabled, true);
+    equal(q<HTMLButtonElement>("#forward").disabled, false);
+    q("#forward").click();
+    equal(q("#current").textContent, "Outcomes in Fork");
+    equal(q<HTMLTextAreaElement>("#value").value, "36");
+    equal(q<HTMLButtonElement>("#forward").disabled, true);
+    deepEqual(events, ["debug-variable", "debug-passage", "2/c2", "debug-outcome", "debug-history", "debug-history"]);
   } finally { window.close(); }
 });
 

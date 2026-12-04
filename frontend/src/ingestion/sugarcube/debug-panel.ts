@@ -4,9 +4,9 @@ import type { PassageSnapshot } from "./story-actions";
 
 interface Passage { name?: string; title?: string; text: string }
 interface Runtime {
-  State: { variables: Record<string, unknown>; temporary: Record<string, unknown>; passage: string };
+  State: { variables: Record<string, unknown>; temporary: Record<string, unknown>; passage: string; length: number; size: number };
   Story: { filter?(predicate: () => boolean): Passage[]; lookupWith(predicate: () => boolean): Passage[] };
-  Engine: { play(title: string): void };
+  Engine: { play(title: string): void; backward(): boolean; forward(): boolean };
 }
 
 function jsonData(value: unknown, ancestors = new Set<object>()): boolean {
@@ -45,6 +45,7 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
     button,input,select,textarea{font-size:1rem} button{cursor:pointer;padding:.3rem .65rem}
     section{margin:1rem 0} #outcomes{display:flex;flex-wrap:wrap;gap:.4rem} output{display:block}
   </style><dialog aria-labelledby="heading"><header><h2 id="heading">Story debugger</h2><button id="close">Close</button></header>
+  <nav aria-label="Passage history"><button id="back">Back</button> <button id="forward">Forward</button></nav>
   <section><h3>Variables</h3><label>Search names or values<input type="search" id="query"></label>
   <label>Story and temporary variables<select id="variables"></select></label>
   <label>Value (JSON)<textarea id="value" rows="3"></textarea></label><button id="apply">Apply value</button></section>
@@ -104,6 +105,8 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
   }
   function refresh() {
     if (!dialog.open) return;
+    element<HTMLButtonElement>("#back").disabled = game.State.length <= 1;
+    element<HTMLButtonElement>("#forward").disabled = game.State.length >= game.State.size;
     element("#current").textContent = "Outcomes in " + game.State.passage;
     const list = element("#outcomes"), page = snapshot();
     list.replaceChildren();
@@ -131,6 +134,17 @@ export function createDebugPanel(doc: Document, game: Runtime, snapshot: () => P
     record("debug-variable", name, () => { values[key] = next; }, editor.value);
     listVariables(); status.textContent = "Updated " + name + ".";
   });
+  function navigateHistory(direction: "backward" | "forward") {
+    attempt(() => {
+      record("debug-history", direction, () => {
+        if (!game.Engine[direction]()) throw new Error("That history turn is no longer available.");
+      });
+      listVariables();
+      refresh();
+    });
+  }
+  element("#back").onclick = () => navigateHistory("backward");
+  element("#forward").onclick = () => navigateHistory("forward");
   element("#enter").onclick = () => attempt(() => {
     const name = passages.value;
     if (!name) return;
