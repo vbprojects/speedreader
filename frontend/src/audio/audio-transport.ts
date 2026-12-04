@@ -1,3 +1,4 @@
+import { phraseBudget, phraseWordCount } from "./phrase-boundary";
 import { normalizeSpeechText } from "./speech-text";
 import type { Word } from "../epub/types";
 import type { PlaybackTransport } from "../display/types";
@@ -50,6 +51,7 @@ export interface AudioTransportOptions {
     onError: (error: Error) => void) => AudioSink;
   words(): readonly Word[];
   complete(): boolean;
+  interactionAt?(index: number): boolean;
   settings(): AudioSettings;
   allowedEnd(start: number): number;
   engine(): Promise<SpeechProducer>;
@@ -248,23 +250,29 @@ export class AudioTransport implements PlaybackTransport {
     if (!this.policy.shouldPrepare(this.ready.length, this.ready.reduce((n, chunk) => n + chunk.pcm.byteLength, 0),
       this.ready.reduce((n, chunk) => n + chunk.pcm.length / chunk.sampleRate, 0))) return;
     const start = this.ready[this.ready.length - 1]?.endWordExclusive ?? this.active?.endWordExclusive ?? this.next;
-    const end = this.options.allowedEnd(start);
-    if (end <= start || start >= this.options.words().length) return;
-    let words = this.options.words().slice(start, Math.min(end, start + 60));
-    // Wait for a complete clause at the temporary tail of a live source.
-    if (!this.options.complete() && start + words.length === this.options.words().length &&
-        words.some(word => normalizeSpeechText(word) !== "")) {
-      let complete = words.length;
-      while (complete > 0 && !/[.!?;:][”’"')\]]*$/.test(words[complete - 1].text)) complete--;
-      words = words.slice(0, complete);
-      if (!words.length) { if (!this.active) this.status("buffering"); return; }
-    }
+    if (this.options.allowedEnd(start) <= start || start >= this.options.words().length) return;
+    let waitingForText = false;
     const generation = this.generation;
     const settings = { ...this.options.settings() };
     this.pending = true; this.publish();
     try {
       const engine = await this.options.engine();
       if (this.disposed || generation !== this.generation) return;
+      const end = this.options.allowedEnd(start);
+      if (end <= start) return;
+      const source = this.options.words();
+      const budget = phraseBudget(engine.provider, settings.cpuPhraseWords);
+      let words = source.slice(start, Math.min(end, start + budget + 1));
+      if (!this.options.complete() && start + words.length === source.length && !this.options.interactionAt?.(source.length) &&
+          words.some(word => normalizeSpeechText(word) !== "")) {
+        const count = phraseWordCount(words, budget, settings.phraseBreaks, true);
+        if (!count) {
+          waitingForText = true;
+          if (!this.active) this.status("buffering");
+          return;
+        }
+        words = words.slice(0, count);
+      }
       const revision = { ...this.revision };
       const result = await engine.prepare(words, settings, revision, end);
       if (!this.disposed && generation === this.generation) {
@@ -292,7 +300,7 @@ export class AudioTransport implements PlaybackTransport {
     } catch (error) { if (generation === this.generation) this.fail(error); }
     finally {
       this.pending = false; this.publish();
-      if (this.intent && !this.disposed) void this.pump();
+      if (this.intent && !this.disposed && !waitingForText) void this.pump();
     }
   }
   private fail(error: unknown): void {

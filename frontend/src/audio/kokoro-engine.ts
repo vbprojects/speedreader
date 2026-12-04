@@ -10,7 +10,7 @@ import { DSP_REVISION, type ProcessedAudio } from "./dsp";
 import { DspClient } from "./dsp-client";
 import { OnnxClient } from "./onnx-client";
 import { EnglishPhonemizer, phonemizeChunk } from "./phonemizer";
-import { phraseWordCount } from "./phrase-boundary";
+import { phraseBudget, phraseWordCount } from "./phrase-boundary";
 import vocabulary from "./vendor/kokoro-vocabulary.json";
 import { packForVoice } from "./voice-pack";
 import type { PackAsset } from "./pack-store";
@@ -117,21 +117,25 @@ export class KokoroEngine implements SpeechProducer {
     if (settings.readAloudVoice !== this.selectedVoice) throw new Error("Selected voice changed; restart speech");
     const preparationStart = performance.now();
     const allowed = words.filter(word => word.index < allowedEndWordExclusive);
-    let sourceEnd = phraseWordCount(allowed);
+    let sourceEnd = phraseWordCount(allowed, phraseBudget(this.provider, settings.cpuPhraseWords), settings.phraseBreaks);
     const kitten = kittenVoice(this.selectedVoice);
     let english, phrase;
     // IPA expansion and Kitten's punctuation separators can increase token count.
     // Re-phonemize whole source words until the converted input fits; never truncate.
-    do {
+    for (;;) {
       english = phonemizeChunk(this.phonemizer, allowed.slice(0, sourceEnd), kitten?.family.version === "2" ? 352 : undefined);
+      if (english.words.length < sourceEnd) {
+        sourceEnd = phraseWordCount(allowed, english.words.length, settings.phraseBreaks);
+        if (sourceEnd < english.words.length) continue;
+      }
       // The English Kitten 2 and Kokoro phoneme IDs coincide. Kitten 2
       // appends an end token after the content, preserving every word span.
       if (kitten?.family.version === "2") phrase = { ...english, ids: [...english.ids.slice(0, -1), 10, 0] };
       else phrase = this.piper ? piperInput(english, this.piper) : kitten ? kittenInput(english) : english;
       if (!kitten || phrase.ids.length <= KITTEN_TOKEN_LIMIT) break;
-      sourceEnd = english.words.length - 1;
+      sourceEnd = phraseWordCount(allowed, english.words.length - 1, settings.phraseBreaks);
       if (sourceEnd < 1) throw new Error("A single source word exceeds the KittenTTS token limit");
-    } while (sourceEnd > 0);
+    }
     const styleTextLength = kitten?.family.version === "0.8" ? Array.from(english.normalization.map(word => word.spokenText).join(" ").replace(/\s+/g, " ").trim()).length : undefined;
     if (phrase.words.every(word => word.tokenStart === word.tokenEnd)) {
       const source = allowed.slice(0, english.words.length);

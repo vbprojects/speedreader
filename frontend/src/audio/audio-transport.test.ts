@@ -5,9 +5,10 @@ import type { SpeechProducer, PreparedSpeech } from "./kokoro-engine";
 import type { AudioRevision } from "./protocol";
 import { DEFAULT_AUDIO_SETTINGS } from "./settings";
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-function harness() {
-  const words = Array.from({ length: 4 }, (_, index) => ({ index, text: `word${index}.`, metadata: [] }));
-  let complete = true, boundary = 4, enqueues = 0, playing = false, outputs = 0, disposals = 0;
+function harness(text = ["word0.", "word1.", "word2.", "word3."]) {
+  const words = text.map((text, index) => ({ index, text, metadata: [] }));
+  let complete = true, boundary = words.length, enqueues = 0, playing = false, outputs = 0, disposals = 0;
+  let interaction: number | null = null;
   let cursor: (value: { sample: number; remaining: number; underrun: boolean }) => void = () => {};
   const ticks: number[] = [], requests: { start: number; resolve(value: PreparedSpeech): void }[] = [];
   const states: string[] = [];
@@ -21,7 +22,8 @@ function harness() {
   } };
   const transport = new AudioTransport({ words: () => words, complete: () => complete, settings: () => DEFAULT_AUDIO_SETTINGS,
     allowedEnd: () => boundary, engine: async () => engine, canStart: index => index !== boundary,
-    canAdvance: (_from, to) => to !== boundary || boundary === words.length, onBlocked: () => states.push("blocked"),
+    interactionAt: index => index === interaction,
+    canAdvance: (_from, to) => to !== interaction && (to !== boundary || boundary === words.length), onBlocked: () => states.push("blocked"),
     onTick: index => ticks.push(index), onEnd: () => states.push("end"), onStatus: state => states.push(state),
     onMeasurements: value => measurements.push(value),
     outputFactory: callback => { outputs++; cursor = callback; return sink; } });
@@ -34,6 +36,7 @@ function harness() {
   });
   return { transport, requests, resolve, ticks, states, measurements, cursor: (sample: number, remaining: number) => cursor({ sample, remaining, underrun: remaining === 0 }),
     setBoundary: (value: number) => { boundary = value; }, setComplete: (value: boolean) => { complete = value; },
+    setTailInteraction: () => { interaction = words.length; },
     get outputs() { return outputs; }, get disposals() { return disposals; }, get enqueues() { return enqueues; }, get playing() { return playing; } };
 }
 test("pause during inference never autoplays a completed result", async () => {
@@ -74,6 +77,20 @@ test("pause during live-tail buffering survives later append notification", asyn
   h.resolve(0, 0, 4); await settle(); h.cursor(400, 0);
   assert.equal(h.transport.running, true); h.transport.pause(); h.transport.appended(); await settle();
   assert.equal(h.transport.running, false); assert.equal(h.enqueues, 1); h.transport.destroy();
+});
+test("an unfinished phrase waits for text but can finish at a newly arrived Twine choice", async () => {
+  const h = harness(["Where", "to", "now"]);
+  h.setComplete(false); h.transport.resume(); await settle();
+  assert.equal(h.requests.length, 0);
+  h.setTailInteraction(); h.transport.appended(); await settle();
+  assert.equal(h.requests.length, 1);
+  h.resolve(0, 0, 3); await settle();
+  assert.deepEqual(h.ticks, []);
+  h.cursor(300, 0);
+  assert.deepEqual(h.ticks, [1, 2]);
+  assert.ok(h.states.includes("blocked"));
+  assert.equal(h.transport.running, false);
+  h.transport.destroy();
 });
 test("pause inside a chunk before a future interaction can resume unfinished speech", async () => {
   const h = harness(); h.setBoundary(3); h.transport.resume(); await settle();

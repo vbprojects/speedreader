@@ -4,6 +4,13 @@ A running log of setup, findings, and decisions for the speedreader project.
 
 ---
 
+## 2026-12-04 — Custom read-aloud phrase breaks
+
+- Choose **Balanced** to group sentences, **One sentence** to read a sentence at a time, or **Short clauses** to break at commas and dashes. These settings also apply to native Twine passages and the wordstream reader.
+- CPU inference can use 8–96 words per phrase, with a default of 24. The voice’s token limit and the next story interaction can shorten a phrase.
+
+---
+
 ## 2026-12-04 — KittenTTS 2 Nano WebGPU audio
 
 - Fixed distorted speech with Nano FP32 by preserving its decoder’s channel layout on WebGPU. Existing voice downloads work with the fix.

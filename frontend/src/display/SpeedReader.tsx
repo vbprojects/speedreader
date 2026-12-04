@@ -396,6 +396,7 @@ export function SpeedReader({ layouts, pauseRequest, audio, stream, pacing, conf
       complete: () => streamRef.current.meta.isComplete !== false,
       settings: () => audioRef.current!.settings,
       engine: () => audioRef.current!.engine(),
+      interactionAt: index => interactionAtBoundary(index) !== null,
       allowedEnd: start => {
         const stream = streamRef.current;
         return (stream.interactions ?? []).filter(item => item.boundary >= start &&
@@ -452,7 +453,7 @@ export function SpeedReader({ layouts, pauseRequest, audio, stream, pacing, conf
   useEffect(() => {
     const transport = clockRef.current;
     if (transport instanceof AudioTransport) transport.settingsChanged();
-  }, [audio?.settings.kokoroPacing, audio?.settings.speechCompression, audio?.settings.readAloudVoice]);
+  }, [audio?.settings.kokoroPacing, audio?.settings.speechCompression, audio?.settings.phraseBreaks, audio?.settings.cpuPhraseWords, audio?.settings.readAloudVoice]);
 
   const priorAudioContent = useRef(stream);
   useEffect(() => {

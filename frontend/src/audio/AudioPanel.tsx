@@ -9,6 +9,7 @@ import { NumericSettingControl } from "../settings/NumericSettingControl";
 import { themeTokens } from "../settings/themes";
 import type { Theme } from "../settings/types";
 import type { AudioMeasurements } from "./audio-transport";
+import { CPU_PHRASE_WORDS, PHRASE_BREAKS, type PhraseBreaks } from "./phrase-boundary";
 import type { AudioSettings } from "./settings";
 import type { PackMetadata, PackStore } from "./pack-store";
 import type { KokoroEngine } from "./kokoro-engine";
@@ -116,6 +117,14 @@ export function AudioPanel({ settings, onChange, store, metadata, release, backe
     </label>
     <p className="audio-description">Backend choice is remembered for this browser across books and reloads.</p>
     {backendWarning && <p role="alert">{backendWarning}</p>}
+    <label>Phrase breaks <select aria-label="Phrase breaks" value={settings.phraseBreaks} onChange={event => onChange({ phraseBreaks: event.target.value as PhraseBreaks })}>
+      {Object.entries(PHRASE_BREAKS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select></label>
+    <p className="audio-description">Balanced groups sentences. Short clauses also break at commas, dashes, and dialogue.</p>
+    {backend === "wasm" && <NumericSettingControl label="CPU phrase length" value={settings.cpuPhraseWords}
+      min={CPU_PHRASE_WORDS.min} max={CPU_PHRASE_WORDS.max} step={1} unit=" words" tokens={tokens}
+      description={`Choose ${CPU_PHRASE_WORDS.min}–${CPU_PHRASE_WORDS.max} words per phrase. Longer phrases give the voice more context and can take longer to start. The voice’s token limit still applies.`}
+      onChange={cpuPhraseWords => onChange({ cpuPhraseWords })} />}
     <NumericSettingControl label={`${speechModelLabel(settings.readAloudVoice)} pacing`} value={settings.kokoroPacing} min={0.5} max={4} step={0.05}
       unit="×" tokens={tokens} onChange={kokoroPacing => onChange({ kokoroPacing })} />
     <NumericSettingControl label="Pitch-preserving compression" value={settings.speechCompression} min={0.5} max={4} step={0.05}
