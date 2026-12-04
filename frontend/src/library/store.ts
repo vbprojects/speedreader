@@ -438,6 +438,11 @@ export class LibraryStore {
     return this.db.getReaderState(bookId);
   }
 
+  async restoreReadingPosition(bookId: string, expected: number | null, position: number) {
+    if (!this.db.restoreReadingPosition) throw new Error("Position sync is unavailable on this backend.");
+    await this.db.restoreReadingPosition(bookId, expected, position);
+  }
+
   /** Persist reader state (position + settings + lastOpenedAt). */
   async saveReaderState(state: ReaderState): Promise<void> {
     const { bookId, ...patch } = state;

@@ -4,4 +4,4 @@ Speadreaders will flash sequential words in on a timer, generally aiming for som
 
 Additionally, we often times will highlight the word in a different color or style to help the reader focus on the current word. We can split the implementation into multiple components with seperation of concerns.
 
-For example, Ingestion Component, this outputs a single stream of words from the input file regardless of format. This stream is cachable and can be given to the distplay format component.
+For example, Ingestion Component, this outputs a single stream of words from the input file regardless of format. This stream is cachable and can be given to the display format component.

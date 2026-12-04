@@ -18,7 +18,7 @@ type Usage = { bookId: string; bytes: number; unknown: boolean };
 type Ledger = { id: "origin"; ready: boolean; usedBytes: number; unaccountedStories: number };
 export type PublishedStorageUsage = { usedBytes: number; limitBytes: number; unaccountedStories: number };
 export type PublishedRecovery = { revision: string | null; snapshot: unknown };
-export type PublishedReplacement = { sourceHash: string; expected: string | null; revision: string; snapshot: Snapshot };
+export type PublishedReplacement = { initializeMissing?: boolean; sourceHash: string; expected: string | null; revision: string; snapshot: Snapshot };
 
 export class OriginSaveBudgetError extends Error {
   constructor(message = "The saved-story budget is full. Export and explicitly remove unneeded saves, then retry.") { super(message); this.name = "OriginSaveBudgetError"; }
@@ -293,7 +293,7 @@ export function replacePublished(db: IDBDatabase, stateStore: string, bookId: st
 }
 function persist(
   db: IDBDatabase, stateStore: string, bookId: string,
-  batch: { sourceHash: string; expected: string | null; revision: string }, next: Snapshot, recovery: boolean,
+  batch: { sourceHash: string; expected: string | null; revision: string; initializeMissing?: boolean }, next: Snapshot, recovery: boolean,
   getDelta?: (state: ReaderState, rows: Row[]) => ReturnType<typeof parseDelta>,
 ): Promise<void> {
   if (typeof batch.revision !== "string" || !batch.revision || batch.revision.length > 128 || batch.revision === batch.expected || (batch.expected !== null && (typeof batch.expected !== "string" || batch.expected.length > 128))) return Promise.reject(invalid());
@@ -306,7 +306,8 @@ function persist(
     function loaded() {
       if (++ready !== 4) return;
       try {
-        const current = state.result as ReaderState | undefined;
+        const current: ReaderState | undefined = state.result ?? (recovery && batch.initializeMissing && batch.expected === null
+          ? { bookId, position: 0, settings: {}, lastOpenedAt: Date.now() } : undefined);
         if (!current) throw new StoryRevisionConflict();
         const saved = metadata(current, batch.sourceHash);
         if (revisionOf(current) === batch.revision) {

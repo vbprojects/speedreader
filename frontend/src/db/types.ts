@@ -135,6 +135,7 @@ export interface Db {
 
   // ---- Reader state ----
   getReaderState(bookId: string): Promise<ReaderState | null>;
+  restoreReadingPosition?(bookId: string, expected: number | null, position: number): Promise<void>;
   saveReaderState(state: ReaderState): Promise<void>;
   /** Atomically merge a partial update without erasing format-owned state. */
   patchReaderState(

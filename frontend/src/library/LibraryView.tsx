@@ -42,6 +42,7 @@ export interface LibraryViewProps {
   onUpdateSettings?: (patch: ReaderSettings) => void;
   onImport: () => void;
   onFolder?: () => void;
+  onSync?: () => void;
   onBrowseForeign?: () => void;
   onOpen: (bookId: string) => void;
   onRemove: (bookId: string) => void;
@@ -65,7 +66,7 @@ export function LibraryView({
   onUpdateSettings,
   onImport,
   onFolder,
-  onBrowseForeign,
+  onSync, onBrowseForeign,
   onOpen,
   onRemove,
   onRestart,
@@ -275,6 +276,7 @@ export function LibraryView({
 
         {/* Actions */}
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+          {onSync && <button disabled={loading || importing} onClick={onSync} style={glassButtonStyle}>Sync saves</button>}
           {onPaste && <button onClick={onPaste} disabled={importing} style={glassButtonStyle}>Paste text</button>}
           {settings && onUpdateSettings && (
             <button

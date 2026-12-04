@@ -114,3 +114,16 @@ test("legacy fixture/import writes invalidate accounting and recovery replacemen
   assert.deepEqual(await new IndexedDb().loadPublishedStorage(id, id), { revision: "recovered", snapshot: selected });
   assert.equal((await db.getPublishedStorageUsage()).usedBytes, snapshotBytes(selected));
 });
+
+test("position sync initializes a newly imported book and rejects a concurrent checkpoint", async t => {
+  const db = await fixture(t);
+  const bookId = "imported-text";
+  await db.addBook({ id: bookId, format: "txt", title: "Text", author: "", addedAt: 1,
+    wordCount: 100, chapterCount: 1, parserVersion: 1 });
+  await db.restoreReadingPosition(bookId, null, 12);
+  await db.patchReaderState(bookId, { settings: { wpm: 420 }, position: 17 });
+  await assert.rejects(db.restoreReadingPosition(bookId, 12, 25));
+  assert.equal((await db.getReaderState(bookId))?.position, 17);
+  await db.restoreReadingPosition(bookId, 17, 25);
+  assert.equal((await db.getReaderState(bookId))?.settings.wpm, 420);
+});

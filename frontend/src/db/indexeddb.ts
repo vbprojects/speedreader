@@ -241,6 +241,23 @@ export class IndexedDb implements Db {
     return (await reqResult(store.get(bookId))) ?? null;
   }
 
+  async restoreReadingPosition(bookId: string, expected: number | null, position: number): Promise<void> {
+    const db = await this.db();
+    const tx = db.transaction([STORE_STATES, STORE_BOOKS], "readwrite");
+    const states = tx.objectStore(STORE_STATES);
+    const done = txDone(tx);
+    const state = states.get(bookId), book = tx.objectStore(STORE_BOOKS).get(bookId);
+    book.onsuccess = () => {
+      const current: ReaderState | undefined = state.result;
+      if (!book.result || book.result.removedAt || (current?.position ?? null) !== expected) {
+        tx.abort();
+        return;
+      }
+      states.put({ settings: {}, ...current, bookId, position, lastOpenedAt: Date.now() });
+    };
+    await done;
+  }
+
   async saveReaderState(state: ReaderState): Promise<void> {
     const db = await this.db();
     await new Promise<void>((resolve, reject) => {

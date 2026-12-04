@@ -16,6 +16,7 @@ import { useOnline } from "./library/connectivity";
 import { BlueskyJetstreamFormat, EncryptedCredentialVault, IngestionEngine, EpubParser, OPENAI_COMPATIBLE_FORMAT, OpenAICompatibleFormat, PdfJsParser, pickFileBrowser, pickFolderBrowser } from "./ingestion";
 import type { OpenAICompatibleConnection } from "./ingestion";
 import { LibraryStore } from "./library";
+import { GitSyncDialog } from "./git-sync/GitSyncDialog";
 import { LibraryView } from "./library/LibraryView";
 import { LlmConnectionDialog } from "./library/LlmConnectionDialog";
 import { engineForFormat } from "./ingestion/twine-formats";
@@ -82,6 +83,7 @@ export default function ReaderApp() {
   const [notice, setNotice] = useState<string | null>(null);
   const [positions, setPositions] = useState<Record<string, number>>({});
   const [pendingLlmBookId, setPendingLlmBookId] = useState<string | null>(null);
+  const [gitSyncOpen, setGitSyncOpen] = useState(false);
   const [foreignLibraryOpen, setForeignLibraryOpen] = useState(false);
   const [readerStates, setReaderStates] = useState<Record<string, ReaderState>>({});
   const [removedBooks, setRemovedBooks] = useState<Book[]>([]);
@@ -653,6 +655,7 @@ export default function ReaderApp() {
       onUpdateSettings={(patch) => settingsStore.updateGlobal(patch)}
       onImport={() => void handleImport()}
       onFolder={() => void handleImport("folder")}
+      onSync={() => setGitSyncOpen(true)}
       onBrowseForeign={() => setForeignLibraryOpen(true)}
       onOpen={handleLibraryOpen}
       onRemove={handleRemove}
@@ -668,6 +671,8 @@ export default function ReaderApp() {
       onRestore={(bookId) => void handleRestore(bookId)}
       onDelete={(bookId) => void handleDelete(bookId)}
       />
+      {gitSyncOpen && <GitSyncDialog books={books} library={library} credentials={credentialVault}
+        refresh={refreshBooks} onClose={() => setGitSyncOpen(false)} />}
       {(preview || pasting) && <ImportDialog
         key={preview ? `${preview.book.id}:${previewVersion}` : "paste"}
         result={preview ?? undefined} theme={global.theme} wpm={global.wpm} busy={importing}

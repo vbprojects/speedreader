@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IndexedDb } from "../db/indexeddb";
+import type { Book } from "../db/types";
+import { IngestionEngine } from "../ingestion";
+import type { Snapshot } from "../ingestion/sugarcube/storage-protocol";
+import { LibraryStore } from "../library/store";
+import { openVault } from "./crypto";
+import { encode, SaveRepository } from "./repository";
+import { syncBook } from "./sync";
+
+const lockTails = new Map<string, Promise<void>>();
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+  locks: { request: async (name: string, run: () => Promise<unknown>) => {
+    const previous = lockTails.get(name) ?? Promise.resolve();
+    let release!: () => void;
+    const done = new Promise<void>(resolve => { release = resolve; });
+    const tail = previous.then(() => done);
+    lockTails.set(name, tail);
+    await previous;
+    try { return await run(); }
+    finally { release(); if (lockTails.get(name) === tail) lockTails.delete(name); }
+  } },
+} });
+
+const book: Book = { id: "shared-text", title: "Shared text", author: "", format: "txt",
+  addedAt: 1, wordCount: 100, chapterCount: 1, parserVersion: 1 };
+
+class MemoryRepository extends SaveRepository {
+  private files = new Map<string, { sha: string; bytes: Uint8Array<ArrayBuffer> }>();
+  private history = new Map<string, Uint8Array<ArrayBuffer>[]>();
+  readDelayMs = 0;
+  constructor() { super("https://github.com/person/saves", "test-token"); }
+  override async verify() {}
+  override async read(path: string) {
+    if (this.readDelayMs) await new Promise(resolve => setTimeout(resolve, this.readDelayMs));
+    const file = this.files.get(path);
+    return file ? { sha: file.sha, bytes: file.bytes.slice() } : null;
+  }
+  override async write(path: string, bytes: Uint8Array<ArrayBuffer>, sha?: string) {
+    const current = this.files.get(path);
+    if (current?.sha !== sha) throw new Error("Concurrent repository change");
+    const next = crypto.randomUUID();
+    this.files.set(path, { sha: next, bytes: bytes.slice() });
+    const versions = this.history.get(path) ?? [];
+    versions.push(bytes.slice()); this.history.set(path, versions);
+    return next;
+  }
+  replay(path: string, index: number) {
+    const bytes = this.history.get(path)?.[index];
+    assert.ok(bytes);
+    this.files.set(path, { sha: crypto.randomUUID(), bytes: bytes.slice() });
+  }
+  versions(path: string) { return this.history.get(path)?.length ?? 0; }
+}
+
+function baselines(): Pick<Storage, "getItem" | "setItem"> {
+  const values = new Map<string, string>();
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); } };
+}
+
+async function device(factory: IDBFactory) {
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: factory });
+  Object.defineProperty(globalThis, "IDBKeyRange", { configurable: true, value: IDBKeyRange });
+  const db = new IndexedDb();
+  await db.addBook(book);
+  return { db, library: new LibraryStore(db, new IngestionEngine([])), baseline: baselines() };
+}
+
+test("simultaneous tabs serialize a book sync before reading its revision", async () => {
+  const repo = new MemoryRepository();
+  const a = await device(new IDBFactory());
+  const vault = await openVault(repo, "a long test passphrase");
+  const path = await vault.path(book.id);
+  await a.db.saveReaderState({ bookId: book.id, position: 10, lastOpenedAt: 1, settings: {} });
+  repo.readDelayMs = 10;
+  const results = await Promise.all([
+    syncBook(repo, vault, a.library, book, a.baseline),
+    syncBook(repo, vault, a.library, book, a.baseline),
+  ]);
+  assert.deepEqual(results.sort(), ["Up to date", "Uploaded"]);
+  assert.equal(repo.versions(path), 1);
+});
+
+test("two devices accept newer saves but reject replayed encrypted history", async () => {
+  const repo = new MemoryRepository();
+  const a = await device(new IDBFactory());
+  const b = await device(new IDBFactory());
+  const vault = await openVault(repo, "a long test passphrase");
+  const path = await vault.path(book.id);
+  await a.db.saveReaderState({ bookId: book.id, position: 10, lastOpenedAt: 1, settings: {} });
+  assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Uploaded");
+  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline), "Downloaded");
+  assert.equal((await b.db.getReaderState(book.id))?.position, 10);
+
+  await a.db.patchReaderState(book.id, { position: 20 });
+  assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Uploaded");
+  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline), "Downloaded");
+  assert.equal((await b.db.getReaderState(book.id))?.position, 20);
+
+  await b.db.patchReaderState(book.id, { position: 30 });
+  await a.db.patchReaderState(book.id, { position: 40 });
+  assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Uploaded");
+  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline), "Conflict — kept both versions");
+  assert.equal((await b.db.getReaderState(book.id))?.position, 30);
+  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline, () => true), "Uploaded");
+  assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Downloaded");
+  assert.equal((await a.db.getReaderState(book.id))?.position, 30);
+
+  repo.replay(path, 0);
+  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline), "Rollback blocked");
+  assert.equal((await b.db.getReaderState(book.id))?.position, 30);
+  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline, reason => {
+    assert.equal(reason, "rollback");
+    return true;
+  }), "Uploaded");
+  assert.equal(JSON.parse(await vault.open(path, (await repo.read(path))!.bytes)).value, "30");
+});
+
+test("legacy encrypted saves migrate, then a replay of the legacy blob is rejected", async () => {
+  const repo = new MemoryRepository();
+  const a = await device(new IDBFactory());
+  const vault = await openVault(repo, "a long test passphrase");
+  const path = await vault.path(book.id);
+  await repo.write(path, await vault.seal(path, "12"));
+  await a.db.saveReaderState({ bookId: book.id, position: 12, lastOpenedAt: 1, settings: {} });
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("12"));
+  a.baseline.setItem("speedreader.git-sync." + path, encode(new Uint8Array(hash)));
+  assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Uploaded");
+  assert.equal((await a.db.getReaderState(book.id))?.position, 12);
+  assert.match(await vault.open(path, (await repo.read(path))!.bytes), /"sequence":1/);
+  repo.replay(path, 0);
+  assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Rollback blocked");
+  assert.equal((await a.db.getReaderState(book.id))?.position, 12);
+});
+
+test("published story storage rejects replay without replacing the newer snapshot", async () => {
+  const story: Book = { ...book, id: "shared-story", format: "sugarcube-2-runtime" };
+  const repo = new MemoryRepository();
+  const a = await device(new IDBFactory());
+  const b = await device(new IDBFactory());
+  for (const db of [a.db, b.db]) {
+    await db.addBook(story);
+    await db.saveInteractiveSource({ bookId: story.id, sourceHash: story.id, schemaVersion: 1,
+      format: "sugarcube-2-runtime", mimeType: "text/html", html: "<html></html>",
+      story: { title: story.title, ifid: "test", startNode: "1" } });
+  }
+  const vault = await openVault(repo, "a long test passphrase");
+  const path = await vault.path(story.id);
+  const snapshot = (value: string): Snapshot => ({ local: [["save", value]], session: [] });
+  await a.db.saveReaderState({ bookId: story.id, position: 0, lastOpenedAt: 1, settings: {} });
+  await a.db.replacePublishedStorage(story.id, { sourceHash: story.id, expected: null,
+    revision: "first", snapshot: snapshot("first") });
+  assert.equal(await syncBook(repo, vault, a.library, story, a.baseline), "Uploaded");
+  assert.equal(await syncBook(repo, vault, b.library, story, b.baseline), "Downloaded");
+  assert.deepEqual((await b.db.loadPublishedStorage(story.id, story.id)).snapshot, snapshot("first"));
+
+  await a.db.replacePublishedStorage(story.id, { sourceHash: story.id, expected: "first",
+    revision: "second", snapshot: snapshot("second") });
+  assert.equal(await syncBook(repo, vault, a.library, story, a.baseline), "Uploaded");
+  assert.equal(await syncBook(repo, vault, b.library, story, b.baseline), "Downloaded");
+  repo.replay(path, 0);
+  assert.equal(await syncBook(repo, vault, b.library, story, b.baseline), "Rollback blocked");
+  assert.deepEqual((await b.db.loadPublishedStorage(story.id, story.id)).snapshot, snapshot("second"));
+});
