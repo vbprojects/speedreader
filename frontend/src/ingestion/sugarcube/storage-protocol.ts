@@ -238,7 +238,7 @@ type Envelope = { v: typeof PROTOCOL_VERSION; epoch: string };
 export type ParentPayload = { type: "ack"; seq: number } | { type: "flush" | "drain" | "pause" | "resume" } | { type: "export"; requestId: string };
 export type FramePayload = { type: "delta"; seq: number; delta: WireDelta } | { type: "restart"; baseSeq: number; delta: WireDelta }
   | { type: "drained"; reason: "exit"; seq: number } | { type: "exported"; requestId: string; snapshot: Snapshot }
-  | { type: "started"; nativeSave?: boolean } | { type: "error"; message: string };
+  | { type: "started"; nativeSave?: boolean; nativeImport?: boolean } | { type: "error"; message: string };
 export type ParentMessage = Envelope & ParentPayload;
 export type FrameMessage = Envelope & FramePayload;
 export function validToken(value: unknown): value is string {
@@ -298,10 +298,12 @@ export function parseFrameMessage(value: unknown, epoch: string): FrameMessage {
     return envelope(epoch, { type, message });
   }
   if (type === "started") {
-    fields(r, ["v", "epoch", "type", "nativeSave"]);
+    fields(r, ["v", "epoch", "type", "nativeSave", "nativeImport"]);
     const nativeSave = optional(r, "nativeSave");
     if (nativeSave !== undefined && typeof nativeSave !== "boolean") throw invalid();
-    return envelope(epoch, { type, ...(nativeSave !== undefined && { nativeSave }) });
+    const nativeImport = optional(r, "nativeImport");
+    if (nativeImport !== undefined && typeof nativeImport !== "boolean") throw invalid();
+    return envelope(epoch, { type, ...(nativeSave !== undefined && { nativeSave }), ...(nativeImport !== undefined && { nativeImport }) });
   }
   throw invalid();
 }

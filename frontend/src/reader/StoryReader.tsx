@@ -6,6 +6,7 @@ import { useReaderSpeech } from "../audio/use-reader-speech";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LibraryStore } from "../library/store";
 import type { GlobalSettings, ReaderSettings, Theme } from "../settings/types";
+import { PublishedStorageTools } from "./PublishedStorageTools";
 import { PublishedStory } from "./PublishedStory";
 import { TextInputInteraction } from "../interactions/TextInputInteraction";
 import { ContinueInteraction } from "../interactions/ContinueInteraction";
@@ -69,6 +70,15 @@ export function StoryReader(props: StoryReaderProps) {
         <button className="story-primary" onClick={() => setMode("actions")}>Read as wordstream</button>
         <button onClick={() => setMode("published")}>Play published story</button>
       </div>
+      <PublishedStorageTools sourceHash={props.bookId} transfer nativeSave={false}
+        getStored={async () => await props.library.getReaderState(props.bookId)
+          ? props.library.inspectPublishedRecovery(props.bookId, props.bookId)
+          : { revision: null, snapshot: { local: [], session: [] } }}
+        getBudget={() => props.library.getPublishedStorageUsage()}
+        replaceStored={(snapshot, expected) => props.library.replacePublishedStorage(props.bookId, {
+          sourceHash: props.bookId, expected, revision: crypto.randomUUID(), snapshot, initializeMissing: true,
+        })}
+        onImported={() => setMode("published")} />
       {props.engine === "SugarCube" && <div className="story-native-mode">
         <p className="story-note">Native actions support declarative SugarCube passages and use a separate reading position.</p>
         <button onClick={() => setMode("native")}>Read with native actions</button>

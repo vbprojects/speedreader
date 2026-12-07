@@ -284,11 +284,25 @@ import type { TwineEngine } from "../twine-formats";
           el => ({ name: el.getAttribute("name") ?? el.getAttribute("tiddler") ?? "", text: el.textContent ?? "" }));
       }
       let started = false;
+      function chapbookSaveSystem() {
+        if (engine !== "Chapbook") return;
+        const system = (window as Window & { SaveSystem?: { saveHandler(value: string): unknown } }).SaveSystem;
+        if (typeof system?.saveHandler === "function") return system;
+      }
+      let importAvailable = false;
       function announceStart() {
-        if (started) return;
-        started = true;
         const save = game()?.Save;
-        port.postMessage(storageProtocol.envelope(launch.epoch, { type: "started", nativeSave: !!(save?.base64?.save || save?.serialize) }));
+        const available = !!(save?.disk?.load || save?.deserialize || chapbookSaveSystem());
+        if (started) {
+          // Chapbook can install author extensions after document load.
+          if (available !== importAvailable) port.postMessage({ epoch: launch.epoch, type: "save-import-available", available });
+          importAvailable = available;
+          return;
+        }
+        started = true;
+        importAvailable = available;
+        port.postMessage(storageProtocol.envelope(launch.epoch, { type: "started", nativeSave: !!(save?.base64?.save || save?.serialize),
+          nativeImport: available }));
       }
       if (launch.actions === true) {
         const act = storyActions.installStoryActions(document, snapshot => {
@@ -298,8 +312,35 @@ import type { TwineEngine } from "../twine-formats";
           debug?.refresh();
           port.postMessage({ epoch: launch.epoch, type: "passage", snapshot });
         }, engine);
-        port.addEventListener("message", ({ data }) => {
+        port.addEventListener("message", async ({ data }) => {
           if (data?.epoch !== launch.epoch) return;
+          if (data.type === "import-native-save") {
+            try {
+              const before = passage();
+              const runtime = game();
+              const save = runtime?.Save;
+              const chapbook = chapbookSaveSystem();
+              if (!(data.file instanceof Blob) || !data.file.size || data.file.size > storageProtocol.LIMIT.area)
+                throw new Error("Select a nonempty Twine save up to " + storageProtocol.LIMIT.area / 1024 ** 2 + " MiB.");
+              if (chapbook) {
+                await chapbook.saveHandler(await data.file.text());
+              } else if (save?.disk?.load && runtime?.Engine) {
+                await save.disk.load({ target: { files: [data.file] } });
+                runtime.Engine.show();
+              } else if (!save?.deserialize || save.deserialize((await data.file.text()).trim()) === null) {
+                throw new Error("This story could not load that save.");
+              }
+              if (runtime?.Dialog?.isOpen()) runtime.Dialog.close();
+              begin("reader", "import-save", "Imported Twine save");
+              pending!.before = before;
+              finishAction();
+              bridge.flush();
+              port.postMessage({ epoch: launch.epoch, type: "action-result", requestId: data.requestId, accepted: true });
+            } catch (error) {
+              port.postMessage({ epoch: launch.epoch, type: "action-result", requestId: data.requestId, accepted: false, error: String(error).slice(0, 256) });
+            }
+            return;
+          }
           if (data.type === "debug-panel") {
             try {
               if (!data.open) { debug?.close(); return; }

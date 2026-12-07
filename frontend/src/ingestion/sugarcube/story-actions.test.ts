@@ -140,3 +140,30 @@ test("projects bounded numeric fields, multiple selections, disclosures and priv
     equal(validPassage({ ...page, controls: [{ id: "c1", label: "Bad", value: "", field: { type: "file" } }] }), false);
   } finally { window.close(); }
 });
+
+test("a Chapbook footer opens its custom save overlay and returns to the same passage", () => {
+  const { window } = new JSDOM(`<div id="page"><article>Room</article>
+    <footer><p onclick="">Saves</p><div hidden style="position:fixed"><button>Close</button></div></footer></div>`);
+  const doc = window.document, panel = doc.querySelector("footer div") as HTMLElement;
+  const close = doc.querySelector("button")!;
+  const rect = { top: 0, left: 0, right: 1024, bottom: 768 };
+  panel.getBoundingClientRect = () => rect as DOMRect;
+  for (const control of doc.querySelectorAll<HTMLElement>("footer p, footer button")) {
+    Object.defineProperty(control, "getClientRects", { value: () => control.closest("[hidden]") ? [] : [rect] });
+  }
+  doc.querySelector("p")!.onclick = () => { panel.hidden = false; };
+  close.onclick = () => { panel.hidden = true; };
+  let current!: PassageSnapshot;
+  try {
+    const act = installStoryActions(doc, snapshot => { current = snapshot; }, "Chapbook");
+    const turn = current.turn;
+    equal(current.controls[0].label, "Saves");
+    equal(current.controls[0].menuOnly, true);
+    ok(act(current.revision, current.controls[0].id));
+    equal(current.publishedScreen, true);
+    equal(current.controls[0].label, "Close");
+    ok(act(current.revision, current.controls[0].id));
+    equal(current.publishedScreen, undefined);
+    equal(current.turn, turn);
+  } finally { window.close(); }
+});

@@ -32,7 +32,8 @@ export function PublishedStory({
   const [actionsOpen, setActionsOpen] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
   const toggleDebug = useRef<(open: boolean) => void>(undefined);
-  const wordstreamVisible = reading && !debugOpen;
+  const wordstreamVisible = reading && !debugOpen && !passage?.publishedScreen;
+  const importNative = useRef<(file: File) => Promise<void>>(undefined);
   const mount = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState(initialStatus);
   const [leaving, setLeaving] = useState(false);
@@ -44,6 +45,7 @@ export function PublishedStory({
   const allowConcurrent = concurrentBook === bookId;
   const [generation, setGeneration] = useState(0);
   const [nativeSave, setNativeSave] = useState(engine === "SugarCube");
+  const [canImport, setCanImport] = useState(false);
   const [connected, setConnected] = useState(false);
   const session = useRef<PublishedSession | undefined>(undefined);
   const back = useRef<() => void>(() => {});
@@ -109,9 +111,9 @@ export function PublishedStory({
           epoch, sourceHash: source.sourceHash, initial: saved,
           commit: batch => library.commitPublishedStorage(bookId, batch),
           send: message => thisPort.postMessage(message), close: () => thisPort.close(), changed,
-          started: capability => {
+          started: (capability, supportsImport) => {
             clearTimeout(timeout);
-            if (active) { setNativeSave(capability ?? engine === "SugarCube"); setConnected(true); }
+            if (active) { setNativeSave(capability ?? engine === "SugarCube"); setCanImport(!!supportsImport); setConnected(true); }
           },
           drained: () => { if (active) onBackRef.current(); },
           restarted: latest => {
@@ -126,17 +128,21 @@ export function PublishedStory({
           setDebugOpen(open);
           thisPort.postMessage({ epoch, type: "debug-panel", open });
         };
-        command.current = (snapshot, response) => new Promise<void>((resolve, reject) => {
-          if (reply || currentStatus.blocked || port !== thisPort) { reject(new Error("Story is busy.")); return; }
-          const timer = setTimeout(() => reply?.(false), 3000);
-          reply = (ok, message) => {
-            clearTimeout(timer); reply = undefined;
-            if (ok) resolve(); else reject(new Error(message || "The story changed or did not answer. Try the current action or open Twine."));
-          };
-          thisPort.postMessage({ epoch, type: "story-action", requestId: ++requestId, revision: snapshot.revision,
+        function request(message: Record<string, unknown>, timeoutMs = 3000) {
+          return new Promise<void>((resolve, reject) => {
+            if (reply || currentStatus.blocked || port !== thisPort) { reject(new Error("Story is busy.")); return; }
+            const timer = setTimeout(() => reply?.(false), timeoutMs);
+            reply = (ok, message) => {
+              clearTimeout(timer); reply = undefined;
+              if (ok) resolve(); else reject(new Error(message || "The story changed or did not answer. Try the current action or open Twine."));
+            };
+            thisPort.postMessage({ ...message, epoch, requestId: ++requestId });
+          });
+        }
+        importNative.current = file => request({ type: "import-native-save", file }, 30000);
+        command.current = (snapshot, response) => request({ type: "story-action", revision: snapshot.revision,
             id: response.kind === "single-choice" ? response.optionId : response.interactionId,
             value: response.kind === "text-input" ? response.value : undefined });
-        });
         session.current = writer;
         thisPort.onmessage = event => {
           if (!active || thisPort !== port) return;
@@ -145,6 +151,10 @@ export function PublishedStory({
           if (data?.epoch === epoch && data.type === "debug-closed") {
             setDebugOpen(false);
             if (typeof data.error === "string") setSidebarError(data.error.slice(0, 512));
+            return;
+          }
+          if (data?.epoch === epoch && data.type === "save-import-available") {
+            if (typeof data.available === "boolean") setCanImport(data.available);
             return;
           }
           if (data?.epoch === epoch && data.type === "journal-error") {
@@ -188,7 +198,7 @@ export function PublishedStory({
       }
     });
     return () => {
-      active = false; reply?.(false); command.current = undefined; clearTimeout(timeout);
+      active = false; reply?.(false); command.current = undefined; importNative.current = undefined; clearTimeout(timeout);
       document.removeEventListener("visibilitychange", visibility); window.removeEventListener("pagehide", pagehide);
       if (connect) window.removeEventListener("message", connect);
       session.current?.dispose(); session.current = undefined; port?.close(); frame?.remove(); lock?.stop();
@@ -219,7 +229,7 @@ export function PublishedStory({
       {settingsButton}
       {wordstreamVisible && speechStatus}
       {connected && <button aria-pressed={debugOpen} disabled={status.blocked || leaving} onClick={() => toggleDebug.current?.(!debugOpen)}>Story debugger</button>}{" "}
-      {connected && !debugOpen && <button onClick={() => setReading(value => !value)}>{reading ? "Open Twine" : "Read as wordstream"}</button>}{" "}
+      {connected && !debugOpen && !passage?.publishedScreen && <button onClick={() => setReading(value => !value)}>{reading ? "Open Twine" : "Read as wordstream"}</button>}{" "}
       {connected && wordstreamVisible && Boolean(passage?.controls.length) && <button aria-haspopup="dialog"
         disabled={status.blocked || leaving} onClick={() => setActionsOpen(true)}>Actions</button>}
       {connected && wordstreamVisible && passage?.sidebar && <button type="button" disabled={status.blocked || leaving}
@@ -246,6 +256,8 @@ export function PublishedStory({
     </p>}
     {recovery && <p>Open Save storage and recovery to export the original, select entries that fit, or import a compatible backup. The original save is retained until you confirm replacement.</p>}
     {sourceHash && <PublishedStorageTools key={`${bookId}:${sourceHash}:${generation}`} sourceHash={sourceHash} nativeSave={nativeSave}
+      importNative={connected && canImport && !status.blocked && !leaving ? file =>
+        importNative.current?.(file) ?? Promise.reject(new Error("Story session has closed.")) : undefined}
       getStored={() => library.inspectPublishedRecovery(bookId, sourceHash)}
       getLive={connected ? () => session.current?.exportLive() ?? Promise.reject(new Error("The session has closed.")) : undefined}
       getBudget={() => library.getPublishedStorageUsage()} replaceStored={replaceStored}

@@ -10,6 +10,7 @@ export interface StoryControl {
   field?: InputField;
   answered?: true;
   openTwine?: boolean;
+  menuOnly?: true;
 }
 export interface PassageSnapshot {
   turn: number;
@@ -18,17 +19,20 @@ export interface PassageSnapshot {
   text: string;
   controls: StoryControl[];
   sidebar?: "available" | "open";
+  publishedScreen?: true;
 }
 
 export function validPassage(value: unknown): value is PassageSnapshot {
   const p = value as Partial<PassageSnapshot> | null;
   return !!p && Number.isSafeInteger(p.turn) && Number.isSafeInteger(p.revision)
     && (p.name === undefined || typeof p.name === "string" && p.name.length <= 4096)
+    && (p.publishedScreen === undefined || p.publishedScreen === true)
     && (p.sidebar === undefined || p.sidebar === "available" || p.sidebar === "open")
     && typeof p.text === "string" && p.text.length <= 500000
     && Array.isArray(p.controls) && p.controls.length <= 256
     && p.controls.every(c => c && typeof c.id === "string" && /^c\d+$/.test(c.id)
       && typeof c.label === "string" && c.label.length > 0 && c.label.length <= 1024
+      && (c.menuOnly === undefined || c.menuOnly === true)
       && (c.openTwine === undefined || c.openTwine === true && c.value === undefined)
       && (c.value === undefined || typeof c.value === "string" && c.value.length <= 32768)
       && (c.answered === undefined || c.answered === true && c.value !== undefined)
@@ -114,10 +118,36 @@ export function installStoryActions(doc: Document, publish: (snapshot: PassageSn
       || node.title || node.dataset.passage || input.placeholder || input.name
       || (node.matches('input[type=button],input[type=submit]') && input.value) || node.localName).trim() || "Continue";
   }
+  function isVisible(node: HTMLElement) {
+    return !node.closest('[hidden],[inert],[aria-hidden="true"]')
+      && node.getClientRects().length > 0 && win.getComputedStyle(node).visibility === "visible";
+  }
+  function coveringPanel(story?: HTMLElement) {
+    // An inert embedding frame cannot hit-test the story. Look for visible
+    // controls in a fixed panel that covers the centre of the game viewport.
+    const checked = new Set<HTMLElement>();
+    for (const control of doc.querySelectorAll<HTMLElement>("button, input, select, a, [onclick], [role=button]")) {
+      if (control.closest("#ui-bar") || !isVisible(control)) continue;
+      let node = control.parentElement;
+      while (node && node !== doc.body && !checked.has(node) && !node.contains(story ?? null)) {
+        checked.add(node);
+        if (win.getComputedStyle(node).position === "fixed") {
+          const rect = node.getBoundingClientRect();
+          if (rect.left <= win.innerWidth / 2 && rect.right >= win.innerWidth / 2
+            && rect.top <= win.innerHeight / 2 && rect.bottom >= win.innerHeight / 2) return node;
+        }
+        node = node.parentElement;
+      }
+    }
+  }
   function refresh(force = false) {
     const story = storyPassage(doc, engine);
-    const dialog = Array.from(doc.querySelectorAll<HTMLElement>("#ui-dialog.open,tw-backdrop tw-dialog,dialog[open],[role=dialog][aria-modal=true]"))
-      .find(node => node.getClientRects().length && win.getComputedStyle(node).visibility !== "hidden");
+    // A story can mount its save manager beside the passage or inside it.
+    // Keep the actual layout, nested dialogs and trusted file-picker gestures.
+    const popover = win.CSS?.supports("selector(:popover-open)") ? ", :popover-open" : "";
+    const dialog = Array.from(doc.querySelectorAll<HTMLElement>(
+      '#ui-dialog.open, tw-dialog, dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal.show, .modal.open' + popover
+    )).reverse().find(isVisible) ?? coveringPanel(story);
     const bar = storySidebar();
     if (!bar || story !== sidebarFor) sidebarFor = undefined;
     if (!sidebarFor && bar?.hasAttribute("data-reader-sidebar")) bar.removeAttribute("data-reader-sidebar");
@@ -196,10 +226,20 @@ export function installStoryActions(doc: Document, publish: (snapshot: PassageSn
       if (block) chunks.push("\n\n");
     }
     walk(root);
+    if (root === story) {
+      // Chapbook footers and custom StoryInterface menus sit outside the passage.
+      const menuControls = doc.querySelectorAll<HTMLElement>(
+        ":is(header,footer,nav,aside,[data-passage]) :is(button,a[href],[onclick],[role=button],[role=link],[data-save])");
+      for (const control of menuControls) {
+        if (root.contains(control) || control.closest("#ui-bar, #passages") || control.matches(":disabled,[aria-disabled=true]") || !isVisible(control)) continue;
+        controls.push({ id: controlId(control), label: labelFor(control).slice(0, 1024), menuOnly: true });
+      }
+    }
     const text = chunks.join("").replace(/[^\S\n]+/g, " ").replace(/\n\s*\n/g, "\n\n").trim();
     const withinLimits = text.length <= 500000 && controls.length <= 256;
     if (!withinLimits) targets.clear();
     const data = { turn: turns.get(identity)!.turn, name: info?.name?.slice(0, 4096), sidebar,
+      ...(dialog && { publishedScreen: true as const }),
       text: withinLimits ? text : "", controls: withinLimits ? controls : [] };
     // The sidebar can finish fading in after the passage is already readable.
     // Announce its availability without invalidating otherwise identical actions.

@@ -179,3 +179,17 @@ test("unmounting while saved export is pending prevents a late download on anoth
     assert.equal(view.downloads.length, 0); assert.equal(view.replacements.length, 0);
   } finally { await view.cleanup(); }
 });
+
+test("native save import waits for confirmation and reports runtime rejection separately from backup recovery", async () => {
+  let loads = 0;
+  const view = await mount({ importNative: async () => { loads++; throw new Error("Save belongs to another story"); } });
+  try {
+    await view.selectFile(new Blob(["native checkpoint"]));
+    assert.equal(loads, 0);
+    view.setConfirmation(true);
+    await view.selectFile(new Blob(["native checkpoint"]));
+    assert.equal(loads, 1);
+    assert.match(view.document.querySelector('[role="alert"]')!.textContent!, /another story/);
+    assert.equal(view.replacements.length, 0);
+  } finally { await view.cleanup(); }
+});

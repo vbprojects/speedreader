@@ -20,6 +20,10 @@ Speedreader recognizes SugarCube, Harlowe, Chapbook, Snowman, and classic Twine 
 
 **Story debugger** shows the current story controls and the possible next passages referenced in the selected passage’s source. Select a destination and use **Inspect source** to preview it or **Force enter passage** to skip the outgoing link’s conditions and effects. The destination runs with the current story variables. Custom scripts can compute additional destinations at runtime. SugarCube 2 also supports editing variables and navigating passage history. **Save storage and recovery** exports action history and storage backups. Compatible SugarCube runtimes also offer a native save file.
 
+When a story opens a custom dialog or save overlay, the wordstream displays the published interface so you can use its buttons and file picker. Closing it resumes the wordstream. For a SugarCube 2 `.save` file, open **Save storage and recovery** and choose **Import Twine save**. The same import control accepts Chapbook files from stories that include the SaveSystem loader. For other story-specific files, use the author’s load screen.
+
+To move published progress to another Speedreader client, choose **Export this session** or **Export saved data** on the original client. Open the same story release on the destination, choose **Transfer a Speedreader save**, import the JSON backup, and confirm **Replace published saves**. Progress and slots are restored together.
+
 **Read with native actions** is available for declarative SugarCube passages. It supports links, variables, `StoryInit`, assignments, conditionals, buttons, textboxes, numberboxes, textareas, and reveals including `linkprepend`. Native mode keeps a separate checkpoint.
 
 Authors can add a passage action with a custom HTML tag, for example `<open-door data-passage="Hall">Enter the hall</open-door>`. The tag's text or `aria-label` supplies the action label. Application extensions can call `registerStoryElement(tag, factory)` from the SugarCube ingestion module to translate their own elements into continue or text-input actions.

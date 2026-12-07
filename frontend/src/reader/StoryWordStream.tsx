@@ -12,7 +12,7 @@ export function passageFlow(passage: PassageSnapshot) {
   const base = { schemaVersion: 1 as const, boundary: stream?.words.length ?? 0 };
   const actions: ReaderInteraction[] = passage.controls.filter(c => c.value !== undefined && !c.answered)
     .map(c => ({ ...base, kind: "text-input", id: c.id, label: c.label, defaultValue: c.value, field: c.field }));
-  const choices = passage.controls.filter(c => c.value === undefined);
+  const choices = passage.controls.filter(c => c.value === undefined && !c.menuOnly);
   if (choices.length === 1) actions.push({ ...base, kind: "continue", ...choices[0] });
   if (choices.length > 1) actions.push({ ...base, kind: "single-choice", id: "choices", options: choices });
   if (stream) stream.interactions = actions;
@@ -41,5 +41,5 @@ export function StoryWordStream({ passage, settings, submit, initialIndex, posit
       try { await submit(response); }
       catch (cause) { setError(String(cause)); }
       finally { pending.current = false; setBusy(false); }
-    }} /> : <p>{passage.controls.length ? "Use Actions to review your answers." : "This passage has no readable text or actions. Open Twine to interact with it."}</p>;
+    }} /> : <p>{passage.controls.length ? "Open Actions to see the available controls." : "This passage has no readable text or actions. Open Twine to interact with it."}</p>;
 }
