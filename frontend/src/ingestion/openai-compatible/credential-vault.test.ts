@@ -64,3 +64,22 @@ test("legacy passphrase unlock migrates only after successful passkey enrollment
   equal(store.record.schemaVersion, 2);
   equal((await vault.unlock("legacy")).apiKey, "test-token");
 });
+
+test("chat unlock is endpoint-bound, reused within one chat and revoked on close", async () => {
+  let prompts = 0;
+  const obtain = await authenticator();
+  const vault = new EncryptedCredentialVault(new MemoryStore(), crypto, async () => { prompts++; return obtain(); });
+  const endpoint = "https://example.test";
+  await vault.save("chat", { baseUrl: endpoint, apiKey: "test-token" });
+  prompts = 0;
+  const chat = await vault.openChat("chat", endpoint);
+  equal(await chat.requestKey(endpoint), "test-token");
+  equal(await chat.requestKey(endpoint), "test-token");
+  await rejects(chat.requestKey("https://other.test"));
+  equal(prompts, 1);
+  chat.close();
+  await rejects(chat.requestKey(endpoint));
+  const next = await vault.openChat("chat", endpoint);
+  equal(prompts, 2);
+  next.close();
+});

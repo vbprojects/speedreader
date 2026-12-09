@@ -117,6 +117,7 @@ export default function ReaderApp() {
   const latestDeliveredTriggerIds = useRef<string[]>([]);
   const latestPendingEngineEvents = useRef<ReaderEngineEvent[]>([]);
   const llmConnection = useRef<OpenAICompatibleConnection | null>(null);
+  useEffect(() => () => { llmConnection.current?.close?.(); llmConnection.current = null; }, []);
   // Serialize IndexedDB writes so an older async transaction cannot finish
   // after and overwrite a newer reader position/settings snapshot.
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
@@ -333,6 +334,7 @@ export default function ReaderApp() {
         await enqueueReaderState(bookId, state?.position ?? 0, state?.settings ?? {});
         setOpenStream(opened.stream);
         setOpenBookId(bookId);
+        return true;
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -519,6 +521,7 @@ export default function ReaderApp() {
     setOpenBookId(null);
     setOpenStream(null);
     setReaderSettings(null);
+    llmConnection.current?.close?.();
     llmConnection.current = null;
     await refreshBooks();
   }, [flushState, refreshBooks, reportSaveError]);
@@ -534,10 +537,13 @@ export default function ReaderApp() {
 
   const handleLlmConnect = useCallback((connection: OpenAICompatibleConnection) => {
     const bookId = pendingLlmBookId;
-    if (!bookId) return;
+    if (!bookId) { connection.close?.(); return; }
+    llmConnection.current?.close?.();
     llmConnection.current = connection;
     setPendingLlmBookId(null);
-    void openBook(bookId);
+    void openBook(bookId).then(opened => {
+      if (!opened && llmConnection.current === connection) { connection.close?.(); llmConnection.current = null; }
+    });
   }, [openBook, pendingLlmBookId]);
 
   // ---- Remove a book ----

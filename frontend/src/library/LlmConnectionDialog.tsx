@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  LLM_CREDENTIAL_ID, requestKeyFrom, sessionVault,
+  LLM_CREDENTIAL_ID, sessionVault,
   normalizeOpenAIBaseUrl,
   type CredentialMetadata,
   type CredentialVault,
@@ -103,9 +103,10 @@ export function LlmConnectionDialog({
           if (!remember) await destination.save(LLM_CREDENTIAL_ID, { ...unlocked, model: selectedModel });
         }
       }
+      const chat = await destination.openChat(LLM_CREDENTIAL_ID, endpoint);
       if (!remember && saved) await vault.delete(LLM_CREDENTIAL_ID);
       if (keyInput.current) keyInput.current.value = ""; setPassphrase("");
-      onConnect({ baseUrl: endpoint, model: selectedModel, requestKey: requestKeyFrom(destination, LLM_CREDENTIAL_ID) });
+      onConnect({ baseUrl: endpoint, model: selectedModel, ...chat });
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError));
     } finally {
@@ -140,7 +141,7 @@ export function LlmConnectionDialog({
         <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>Connect LLM Chat</h2>
         <p style={{ margin: "0 0 18px", color: t.muted, fontSize: 14, lineHeight: 1.5 }}>
           Enter an OpenAI-compatible endpoint and key. You can paste either a base URL or the full <code>/chat/completions</code> URL. The endpoint must allow browser CORS.
-          {saved ? " Unlock the encrypted key saved on this device, or enter a replacement key." : " A passkey protects the key for this session. Each provider request asks for verification."}
+          {saved ? " Unlock the encrypted key saved on this device, or enter a replacement key." : " A passkey protects the key for this session. Unlock once per chat."}
         </p>
         <label style={{ display: "grid", gap: 6, marginBottom: 14, fontSize: 13 }}>
           Endpoint

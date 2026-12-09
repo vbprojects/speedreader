@@ -12,6 +12,7 @@ export interface OpenAICompatibleMessage {
 export interface OpenAICompatibleConnection {
   baseUrl: string;
   model?: string;
+  close?: () => void;
   requestKey?: (baseUrl: string) => Promise<string>;
   headers?: Record<string, string>;
   systemPrompt?: string;

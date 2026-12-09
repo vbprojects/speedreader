@@ -8,6 +8,7 @@ import { LlmConnectionDialog } from "./LlmConnectionDialog";
 const unusedVault: CredentialVault = {
   metadata: async () => null,
   save: async () => undefined,
+  openChat: async () => { throw new Error("unused"); },
   unlock: async () => { throw new Error("unused"); },
   delete: async () => undefined,
 };
@@ -26,5 +27,5 @@ test("an imported model prefills the existing credential-safe LLM connection for
   match(html, /value="https:\/\/openrouter\.ai\/api\/v1"/u);
   match(html, /value="openai\/gpt-test"/u);
   match(html, /API key/u);
-  match(html, /Each provider request asks for verification/u);
+  match(html, /Unlock once per chat/u);
 });

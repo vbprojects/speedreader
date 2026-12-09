@@ -39,7 +39,13 @@ export interface CredentialRecordStore {
   delete(id: string): Promise<void>;
 }
 
+interface ChatUnlock {
+  requestKey(destination: string): Promise<string>;
+  close(): void;
+}
+
 export interface CredentialVault {
+  openChat(id: string, destination: string): Promise<ChatUnlock>;
   metadata(id: string): Promise<CredentialMetadata | null>;
   save(id: string, connection: VaultCredential): Promise<void>;
   unlock(id: string, passphrase?: string): Promise<VaultCredential>;
@@ -119,6 +125,23 @@ function validateRecord(record: EncryptedCredentialRecord): void {
   ) {
     throw new Error("Encrypted credential record is unsupported or malformed.");
   }
+}
+
+async function decryptApiKey(subtle: SubtleCrypto, record: EncryptedCredentialRecord, key: CryptoKey): Promise<string> {
+  const iv = base64ToBytes(record.iv, 12);
+  const ciphertext = base64ToBytes(record.ciphertext, 20_000);
+  const plaintext = await subtle.decrypt(
+    { name: "AES-GCM", iv, additionalData: additionalData(record), tagLength: 128 },
+    key,
+    ciphertext,
+  );
+  let decoded: { apiKey?: unknown };
+  try { decoded = JSON.parse(new TextDecoder().decode(plaintext)); }
+  finally { new Uint8Array(plaintext).fill(0); }
+  if (typeof decoded.apiKey !== "string" || !decoded.apiKey || decoded.apiKey.length > 16_384) {
+    throw new Error("Invalid decrypted API key.");
+  }
+  return decoded.apiKey;
 }
 
 export class IndexedDbCredentialRecordStore implements CredentialRecordStore {
@@ -239,6 +262,24 @@ export class EncryptedCredentialVault implements CredentialVault {
     }, existing?.ciphertext ?? null);
   }
 
+  async openChat(id: string, destination: string): Promise<ChatUnlock> {
+    const record = await this.store.get(id);
+    if (!record || record.id !== id || record.baseUrl !== destination || record.schemaVersion !== 2) {
+      throw new Error("Connect a passkey-protected API key for this endpoint.");
+    }
+    validateRecord(record);
+    let key: CryptoKey | undefined = (await this.obtainKey(id, base64ToBytes(record.salt, 16), record.credentialId)).key;
+    return {
+      requestKey: async url => {
+        if (!key || url !== destination) throw new Error("Reconnect this chat to use its API key.");
+        const token = await decryptApiKey(this.cryptoImpl.subtle, record, key);
+        if (!key) throw new Error("Chat closed.");
+        return token;
+      },
+      close: () => { key = undefined; },
+    };
+  }
+
   async unlock(id: string, passphrase?: string): Promise<VaultCredential> {
     if ((passphrase?.length ?? 0) > 1024) throw new Error("Unable to unlock the saved API key. Check the vault passphrase.");
     const record = await this.store.get(id);
@@ -252,20 +293,8 @@ export class EncryptedCredentialVault implements CredentialVault {
       const salt = base64ToBytes(record.salt, 16);
       const iv = base64ToBytes(record.iv, 12);
       if (salt.length !== 16 || iv.length !== 12) throw new Error("Invalid cryptographic parameters.");
-      const ciphertext = base64ToBytes(record.ciphertext, 20_000);
       const key = passkey?.key ?? await deriveKey(this.cryptoImpl.subtle, passphrase ?? "", salt, record.kdf!.iterations);
-      const plaintext = await this.cryptoImpl.subtle.decrypt(
-        { name: "AES-GCM", iv, additionalData: additionalData(record), tagLength: 128 },
-        key,
-        ciphertext,
-      );
-      let decoded: { apiKey?: unknown };
-      try { decoded = JSON.parse(new TextDecoder().decode(plaintext)); }
-      finally { new Uint8Array(plaintext).fill(0); }
-      if (typeof decoded.apiKey !== "string" || !decoded.apiKey || decoded.apiKey.length > 16_384) {
-        throw new Error("Invalid decrypted API key.");
-      }
-      connection = { baseUrl: record.baseUrl, model: record.model, apiKey: decoded.apiKey };
+      connection = { baseUrl: record.baseUrl, model: record.model, apiKey: await decryptApiKey(this.cryptoImpl.subtle, record, key) };
     } catch {
       throw new Error("Unable to unlock the saved API key. Check your passkey or legacy passphrase.");
     }
