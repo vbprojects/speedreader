@@ -42,7 +42,7 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
       const repo = new SaveRepository(address, access);
       const vault = await openVault(repo, password);
       if (token.trim()) {
-        await credentials.save(credentialId, { baseUrl: address, apiKey: access }, password);
+        await credentials.save(credentialId, { baseUrl: address, apiKey: access });
         setSaved(address); setToken("");
       }
       for (const book of books.filter(supportsBook)) {
@@ -67,7 +67,7 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
         <p><label>Repository access token <input type="password" autoComplete="off" value={token} required={!saved || url !== saved}
           placeholder={saved && url === saved ? "Saved on this device" : ""} onChange={e => setToken(e.target.value)} /></label></p>
         <p><label>Vault passphrase <input type="password" autoComplete="off" required minLength={12} maxLength={1024} value={password} onChange={e => setPassword(e.target.value)} /></label></p>
-        <p>Use the same passphrase on each device. It encrypts the saves and the token stored on this device. Lost passphrases cannot be reset.</p>
+        <p>Use the same passphrase on each device. It encrypts the repository saves. A device passkey protects the saved access token. Lost passphrases cannot be reset.</p>
         <button type="submit">Sync now</button>{" "}
         {saved && <button type="button" onClick={async () => {
           setBusy(true);

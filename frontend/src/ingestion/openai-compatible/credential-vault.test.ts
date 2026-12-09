@@ -5,7 +5,6 @@ import {
   type CredentialRecordStore,
   type EncryptedCredentialRecord,
   LLM_CREDENTIAL_ID,
-  PBKDF2_ITERATIONS,
 } from "./credential-vault";
 
 class MemoryStore implements CredentialRecordStore {
@@ -15,35 +14,53 @@ class MemoryStore implements CredentialRecordStore {
   async delete(id: string) { if (this.record?.id === id) this.record = null; }
 }
 
-test("credential vault encrypts, unlocks, and forgets an API key", async () => {
-  equal(PBKDF2_ITERATIONS, 600_000);
+async function authenticator() {
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  return async () => ({ credentialId: "test-id", key });
+}
+
+test("passkey vault encrypts, unlocks, and forgets an API key", async () => {
   const store = new MemoryStore();
-  const vault = new EncryptedCredentialVault(store, globalThis.crypto, 100_000, () => 123);
-  await vault.save(LLM_CREDENTIAL_ID, {
-    baseUrl: "https://provider.example/v1",
-    model: "model-a",
-    apiKey: "provider-secret",
-  }, "a sufficiently long passphrase");
-
-  const serialized = JSON.stringify(store.record);
-  equal(serialized.includes("provider-secret"), false);
-  equal(store.record?.kdf.iterations, 100_000);
-  equal(store.record?.ciphertext === store.record?.salt, false);
-  equal((await vault.metadata(LLM_CREDENTIAL_ID))?.baseUrl, "https://provider.example/v1");
-  equal((await vault.unlock(LLM_CREDENTIAL_ID, "a sufficiently long passphrase")).apiKey, "provider-secret");
-  await rejects(() => vault.unlock(LLM_CREDENTIAL_ID, "wrong passphrase"), /Unable to unlock/);
-
+  const vault = new EncryptedCredentialVault(store, crypto, await authenticator());
+  await vault.save(LLM_CREDENTIAL_ID, { baseUrl: "https://provider.example/v1", apiKey: "provider-secret" });
+  equal(JSON.stringify(store.record).includes("provider-secret"), false);
+  equal(store.record?.schemaVersion, 2);
+  equal((await vault.unlock(LLM_CREDENTIAL_ID)).apiKey, "provider-secret");
+  const other = new EncryptedCredentialVault(store, crypto, await authenticator());
+  await rejects(other.unlock(LLM_CREDENTIAL_ID), /Unable to unlock/);
+  store.record!.baseUrl = "https://different.example";
+  await rejects(vault.unlock(LLM_CREDENTIAL_ID), /Unable to unlock/);
   await vault.delete(LLM_CREDENTIAL_ID);
   equal(await vault.metadata(LLM_CREDENTIAL_ID), null);
 });
 
-test("authenticated metadata cannot be altered without invalidating the key", async () => {
+test("legacy passphrase unlock migrates only after successful passkey enrollment", async () => {
   const store = new MemoryStore();
-  const vault = new EncryptedCredentialVault(store, globalThis.crypto, 100_000);
-  await vault.save(LLM_CREDENTIAL_ID, {
-    baseUrl: "https://provider.example/v1",
-    apiKey: "provider-secret",
-  }, "a sufficiently long passphrase");
-  store.record = { ...store.record!, baseUrl: "https://attacker.example/v1" };
-  await rejects(() => vault.unlock(LLM_CREDENTIAL_ID, "a sufficiently long passphrase"), /Unable to unlock/);
+  store.record = {
+    "id": "legacy",
+    "schemaVersion": 1,
+    "baseUrl": "https://fixture.test",
+    "salt": "vr3yfNpGGFEXZbPeTitGwg==",
+    "iv": "FnKG/DVsVe9F5dXF",
+    "ciphertext": "RPPkOiWlssv1ewS7j0x7k14fqnwqOtGeAj9h0XJ9jG/kOc89WRrs",
+    "kdf": {
+      "name": "PBKDF2",
+      "hash": "SHA-256",
+      "iterations": 100000
+    },
+    "cipher": {
+      "name": "AES-GCM",
+      "length": 256
+    },
+    "createdAt": 0,
+    "updatedAt": 0
+  };
+  const cancelled = new EncryptedCredentialVault(store, crypto, async () => { throw new Error("Cancelled"); });
+  await rejects(cancelled.unlock("legacy", "legacy test passphrase"), /Cancelled/);
+  equal(store.record.schemaVersion, 1);
+  const vault = new EncryptedCredentialVault(store, crypto, await authenticator());
+  await rejects(vault.unlock("legacy", "wrong"), /Unable to unlock/);
+  equal((await vault.unlock("legacy", "legacy test passphrase")).apiKey, "test-token");
+  equal(store.record.schemaVersion, 2);
+  equal((await vault.unlock("legacy")).apiKey, "test-token");
 });

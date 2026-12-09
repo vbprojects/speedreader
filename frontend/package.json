@@ -21,6 +21,7 @@
   "dependencies": {
     "@chenglou/pretext": "^0.0.8",
     "@langchain/langgraph": "^1.4.13",
+    "@simplewebauthn/browser": "^14.2.0",
     "@soundtouchjs/core": "2.1.1",
     "@tauri-apps/api": "^2",
     "dompurify": "^3.4.14",

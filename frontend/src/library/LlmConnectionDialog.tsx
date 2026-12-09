@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   LLM_CREDENTIAL_ID,
-  MIN_VAULT_PASSPHRASE_LENGTH,
   normalizeOpenAIBaseUrl,
   type CredentialMetadata,
   type CredentialVault,
@@ -94,8 +93,10 @@ export function LlmConnectionDialog({
       const endpoint = normalizeOpenAIBaseUrl(baseUrl);
       let resolvedKey = apiKey.trim();
       if (!resolvedKey && saved) {
-        if (!passphrase) throw new Error("Enter the vault passphrase to unlock the saved API key.");
-        resolvedKey = (await vault.unlock(LLM_CREDENTIAL_ID, passphrase)).apiKey ?? "";
+        if (saved.legacy && !passphrase) throw new Error("Enter the vault passphrase to unlock the saved API key.");
+        const unlocked = await vault.unlock(LLM_CREDENTIAL_ID, passphrase);
+        if (endpoint !== unlocked.baseUrl) throw new Error("Enter a new API key for this endpoint.");
+        resolvedKey = unlocked.apiKey ?? "";
       }
       if (!resolvedKey) throw new Error("An API key is required.");
       const connection: OpenAICompatibleConnection = {
@@ -104,10 +105,7 @@ export function LlmConnectionDialog({
         model: model.trim() || undefined,
       };
       if (remember) {
-        if (passphrase.length < MIN_VAULT_PASSPHRASE_LENGTH) {
-          throw new Error(`Use a vault passphrase of at least ${MIN_VAULT_PASSPHRASE_LENGTH} characters.`);
-        }
-        await vault.save(LLM_CREDENTIAL_ID, connection, passphrase);
+        if (apiKey.trim() || saved?.model !== connection.model) await vault.save(LLM_CREDENTIAL_ID, connection);
       } else if (saved) {
         await vault.delete(LLM_CREDENTIAL_ID);
       }
@@ -162,13 +160,13 @@ export function LlmConnectionDialog({
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 12, fontSize: 13 }}>
           <input type="checkbox" checked={remember} disabled={busy || loadingVault} onChange={(event) => setRemember(event.target.checked)} />
-          Remember the API key encrypted on this device
+          Remember the API key on this device with a passkey
         </label>
-        {(remember || saved) && (
+        {saved?.legacy && !apiKey && (
           <label style={{ display: "grid", gap: 6, marginBottom: 10, fontSize: 13 }}>
-            Vault passphrase
-            <input type="password" autoComplete="new-password" placeholder={saved ? "Unlock saved key" : `At least ${MIN_VAULT_PASSPHRASE_LENGTH} characters`} value={passphrase} disabled={busy || loadingVault} onChange={(event) => setPassphrase(event.target.value)} style={inputStyle} />
-            <span style={{ color: t.muted, lineHeight: 1.4 }}>The passphrase is never saved and cannot be recovered.</span>
+            Previous vault passphrase
+            <input type="password" autoComplete="new-password" placeholder="Unlock existing key" value={passphrase} disabled={busy || loadingVault} onChange={(event) => setPassphrase(event.target.value)} style={inputStyle} />
+            <span style={{ color: t.muted, lineHeight: 1.4 }}>Unlock once to move this key to passkey protection.</span>
           </label>
         )}
         {saved && (

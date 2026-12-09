@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--repo", required=True)
 parser.add_argument("--token-file", required=True, type=Path)
-parser.add_argument("--app", default="http://127.0.0.1:5173")
+parser.add_argument("--app", default="http://localhost:5173")
 parser.add_argument("--passphrase-file", type=Path, help="Reuse an existing test vault")
 args = parser.parse_args()
 token = args.token_file.read_text().strip()
@@ -19,6 +19,12 @@ title = "Speedreader SugarCube Runtime Spike"
 
 def device(browser):
     page = browser.new_context().new_page()
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("WebAuthn.enable")
+    cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+        "protocol": "ctap2", "ctap2Version": "ctap2_1", "transport": "internal",
+        "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "hasPrf": True,
+    }})
     page.goto(args.app + "/sugarcube-host.html")
     page.evaluate("async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }")
     page.goto(args.app)
