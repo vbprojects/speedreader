@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  LLM_CREDENTIAL_ID,
+  LLM_CREDENTIAL_ID, requestKeyFrom, sessionVault,
   normalizeOpenAIBaseUrl,
   type CredentialMetadata,
   type CredentialVault,
@@ -27,7 +27,7 @@ export function LlmConnectionDialog({
   onCancel: () => void;
 }) {
   const [baseUrl, setBaseUrl] = useState(initialBaseUrl ?? "");
-  const [apiKey, setApiKey] = useState("");
+  const keyInput = useRef<HTMLInputElement>(null);
   const [model, setModel] = useState(initialModel ?? "");
   const [passphrase, setPassphrase] = useState("");
   const [remember, setRemember] = useState(false);
@@ -39,7 +39,7 @@ export function LlmConnectionDialog({
 
   useEffect(() => {
     setBaseUrl(initialBaseUrl ?? "");
-    setApiKey("");
+    if (keyInput.current) keyInput.current.value = "";
     setModel(initialModel ?? "");
     setPassphrase("");
     setRemember(false);
@@ -91,25 +91,21 @@ export function LlmConnectionDialog({
     setBusy(true);
     try {
       const endpoint = normalizeOpenAIBaseUrl(baseUrl);
-      let resolvedKey = apiKey.trim();
-      if (!resolvedKey && saved) {
-        if (saved.legacy && !passphrase) throw new Error("Enter the vault passphrase to unlock the saved API key.");
-        const unlocked = await vault.unlock(LLM_CREDENTIAL_ID, passphrase);
-        if (endpoint !== unlocked.baseUrl) throw new Error("Enter a new API key for this endpoint.");
-        resolvedKey = unlocked.apiKey ?? "";
+      const destination = remember ? vault : sessionVault();
+      const selectedModel = model.trim() || undefined;
+      if (keyInput.current?.value.trim()) {
+        await destination.save(LLM_CREDENTIAL_ID, { baseUrl: endpoint, model: selectedModel, apiKey: keyInput.current.value.trim() });
+      } else {
+        if (!saved || saved.baseUrl !== endpoint) throw new Error("Enter an API key for this endpoint.");
+        if (saved.legacy || !remember) {
+          const unlocked = await vault.unlock(LLM_CREDENTIAL_ID, passphrase);
+          if (unlocked.baseUrl !== endpoint) throw new Error("Enter an API key for this endpoint.");
+          if (!remember) await destination.save(LLM_CREDENTIAL_ID, { ...unlocked, model: selectedModel });
+        }
       }
-      if (!resolvedKey) throw new Error("An API key is required.");
-      const connection: OpenAICompatibleConnection = {
-        baseUrl: endpoint,
-        apiKey: resolvedKey,
-        model: model.trim() || undefined,
-      };
-      if (remember) {
-        if (apiKey.trim() || saved?.model !== connection.model) await vault.save(LLM_CREDENTIAL_ID, connection);
-      } else if (saved) {
-        await vault.delete(LLM_CREDENTIAL_ID);
-      }
-      onConnect(connection);
+      if (!remember && saved) await vault.delete(LLM_CREDENTIAL_ID);
+      if (keyInput.current) keyInput.current.value = ""; setPassphrase("");
+      onConnect({ baseUrl: endpoint, model: selectedModel, requestKey: requestKeyFrom(destination, LLM_CREDENTIAL_ID) });
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError));
     } finally {
@@ -124,7 +120,7 @@ export function LlmConnectionDialog({
     try {
       await vault.delete(LLM_CREDENTIAL_ID);
       setSaved(null);
-      setApiKey("");
+      if (keyInput.current) keyInput.current.value = "";
       setPassphrase("");
       setRemember(false);
     } catch (vaultError) {
@@ -144,7 +140,7 @@ export function LlmConnectionDialog({
         <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>Connect LLM Chat</h2>
         <p style={{ margin: "0 0 18px", color: t.muted, fontSize: 14, lineHeight: 1.5 }}>
           Enter an OpenAI-compatible endpoint and key. You can paste either a base URL or the full <code>/chat/completions</code> URL. The endpoint must allow browser CORS.
-          {saved ? " Unlock the encrypted key saved on this device, or enter a replacement key." : " The key stays in memory unless you opt into encrypted storage."}
+          {saved ? " Unlock the encrypted key saved on this device, or enter a replacement key." : " A passkey protects the key for this session. Each provider request asks for verification."}
         </p>
         <label style={{ display: "grid", gap: 6, marginBottom: 14, fontSize: 13 }}>
           Endpoint
@@ -152,7 +148,7 @@ export function LlmConnectionDialog({
         </label>
         <label style={{ display: "grid", gap: 6, marginBottom: 14, fontSize: 13 }}>
           API key {saved && <span style={{ color: t.muted }}>(leave blank to use the saved key)</span>}
-          <input type="password" autoComplete="new-password" placeholder={saved ? "Saved encrypted key" : "API key"} value={apiKey} disabled={busy || loadingVault} onChange={(event) => setApiKey(event.target.value)} style={inputStyle} />
+          <input type="password" autoComplete="new-password" placeholder={saved ? "Saved encrypted key" : "API key"} ref={keyInput} disabled={busy || loadingVault} style={inputStyle} />
         </label>
         <label style={{ display: "grid", gap: 6, marginBottom: 14, fontSize: 13 }}>
           Model <span style={{ color: t.muted }}>(optional; OpenRouter uses your default, others use /models)</span>
@@ -162,7 +158,7 @@ export function LlmConnectionDialog({
           <input type="checkbox" checked={remember} disabled={busy || loadingVault} onChange={(event) => setRemember(event.target.checked)} />
           Remember the API key on this device with a passkey
         </label>
-        {saved?.legacy && !apiKey && (
+        {saved?.legacy && (
           <label style={{ display: "grid", gap: 6, marginBottom: 10, fontSize: 13 }}>
             Previous vault passphrase
             <input type="password" autoComplete="new-password" placeholder="Unlock existing key" value={passphrase} disabled={busy || loadingVault} onChange={(event) => setPassphrase(event.target.value)} style={inputStyle} />

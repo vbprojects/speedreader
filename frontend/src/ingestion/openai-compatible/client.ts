@@ -75,15 +75,19 @@ export class OpenAICompatibleClient {
     this.fetchImpl = fetchImpl.bind(globalThis);
   }
 
-  private headers(): HeadersInit {
-    return {
-      "Content-Type": "application/json",
-      ...(this.connection.apiKey ? { Authorization: `Bearer ${this.connection.apiKey}` } : {}),
-      ...this.connection.headers,
-    };
+  private async request(url: string, init: RequestInit): Promise<Response> {
+    init.signal?.throwIfAborted();
+    const headers = new Headers(this.connection.headers);
+    headers.set("Content-Type", "application/json");
+    if (this.connection.requestKey) {
+      headers.set("Authorization", `Bearer ${await this.connection.requestKey(this.connection.baseUrl)}`);
+    }
+    init.signal?.throwIfAborted();
+    return this.fetchImpl(url, { ...init, headers, redirect: "error", credentials: "omit", cache: "no-store" })
+      .catch(error => { throw networkError(url, error); });
   }
 
-  private async model(): Promise<string | undefined> {
+  private async model(signal?: AbortSignal): Promise<string | undefined> {
     if (this.connection.model?.trim()) return this.connection.model.trim();
     // OpenRouter supports an omitted model and then uses the payer/account
     // default. Discovering and selecting the first item in its global catalog
@@ -91,12 +95,7 @@ export class OpenAICompatibleClient {
     if (isOpenRouter(this.connection.baseUrl)) return undefined;
     if (this.resolvedModel) return this.resolvedModel;
     const modelsUrl = endpoint(this.connection.baseUrl, "models");
-    let response: Response;
-    try {
-      response = await this.fetchImpl(modelsUrl, { headers: this.headers() });
-    } catch (error) {
-      throw networkError(modelsUrl, error);
-    }
+    const response = await this.request(modelsUrl, { signal });
     if (!response.ok) {
       throw new Error(`Unable to discover an OpenAI-compatible model: ${await errorMessage(response)}`);
     }
@@ -110,23 +109,12 @@ export class OpenAICompatibleClient {
   }
 
   async complete(messages: OpenAICompatibleMessage[], signal?: AbortSignal): Promise<OpenAICompatibleMessage> {
-    const model = await this.model();
+    const model = await this.model(signal);
     const completionsUrl = endpoint(this.connection.baseUrl, "chat/completions");
-    let response: Response;
-    try {
-      response = await this.fetchImpl(completionsUrl, {
-        method: "POST",
-        headers: this.headers(),
-        signal,
-        body: JSON.stringify({
-          ...(model ? { model } : {}),
-          messages,
-          stream: false,
-        }),
-      });
-    } catch (error) {
-      throw networkError(completionsUrl, error);
-    }
+    const response = await this.request(completionsUrl, {
+      method: "POST", signal,
+      body: JSON.stringify({ ...(model ? { model } : {}), messages, stream: false }),
+    });
     if (!response.ok) {
       throw new Error(`OpenAI-compatible completion failed: ${await errorMessage(response)}`);
     }

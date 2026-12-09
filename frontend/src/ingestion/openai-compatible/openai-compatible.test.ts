@@ -56,7 +56,7 @@ test("client discovers a model and sends an OpenAI-compatible chat completion", 
   equal(result.content, "Hello from the model.");
   equal(requests[0].url, "http://localhost:11434/v1/models");
   equal(requests[1].url, "http://localhost:11434/v1/chat/completions");
-  equal((requests[1].init?.headers as Record<string, string>).Authorization, undefined);
+  equal(new Headers(requests[1].init?.headers).get("Authorization"), null);
   deepStrictEqual(JSON.parse(String(requests[1].init?.body)), {
     model: "local-model",
     messages: [{ role: "user", content: "Hello" }],
@@ -70,9 +70,9 @@ test("client sends the user-provided key without putting it in the request body"
     request = init;
     return json({ choices: [{ message: { content: "Safe response" } }] });
   };
-  await new OpenAICompatibleClient({ baseUrl: "https://example.test/v1", apiKey: "user-key", model: "model" }, fetchImpl)
+  await new OpenAICompatibleClient({ baseUrl: "https://example.test/v1", requestKey: async () => "user-key", model: "model" }, fetchImpl)
     .complete([{ role: "user", content: "Hello" }]);
-  equal((request?.headers as Record<string, string>).Authorization, "Bearer user-key");
+  equal(new Headers(request?.headers).get("Authorization"), "Bearer user-key");
   equal(String(request?.body).includes("user-key"), false);
 });
 
@@ -83,7 +83,7 @@ test("client keeps the browser global as the fetch receiver", async () => {
   } as typeof fetch;
   const result = await new OpenAICompatibleClient({
     baseUrl: "https://openrouter.ai/api/v1",
-    apiKey: "user-key",
+    requestKey: async () => "user-key",
     model: "openai/gpt-test",
   }, receiverCheckingFetch).complete([{ role: "user", content: "Hello" }]);
 
@@ -97,7 +97,7 @@ test("OpenRouter uses its configured default without catalog discovery", async (
     return json({ choices: [{ message: { content: "Default route response" } }] });
   };
   const baseUrl = normalizeOpenAIBaseUrl("https://openrouter.ai/api/v1/chat/completions");
-  await new OpenAICompatibleClient({ baseUrl, apiKey: "user-key" }, fetchImpl)
+  await new OpenAICompatibleClient({ baseUrl, requestKey: async () => "user-key" }, fetchImpl)
     .complete([{ role: "user", content: "Hello" }]);
 
   equal(requests.length, 1);
@@ -110,7 +110,7 @@ test("client turns opaque fetch failures into actionable connection errors", asy
   await rejects(
     () => new OpenAICompatibleClient({
       baseUrl: "https://openrouter.ai/api/v1",
-      apiKey: "user-key",
+      requestKey: async () => "user-key",
       model: "openai/gpt-5.2",
     }, failing).complete([{ role: "user", content: "Hello" }]),
     /Could not connect to https:\/\/openrouter\.ai.*browser CORS access.*Failed to fetch/,
@@ -137,7 +137,7 @@ test("LangGraph format turns a text action into words and the next inline action
     return json({ choices: [{ message: { content: "Particles approximate a changing posterior." } }] });
   };
   const format = new OpenAICompatibleFormat({ fetchImpl });
-  const initialized = await format.init({ connection: { baseUrl: "https://example.test/v1", apiKey: "secret", model: "test-model" } });
+  const initialized = await format.init({ connection: { baseUrl: "https://example.test/v1", requestKey: async () => "secret", model: "test-model" } });
   match(initialized.initialState.sessionId, /.+/);
   const chunks: Parameters<Parameters<typeof format.startStreaming>[1]>[0][] = [];
   format.startStreaming(10, (chunk) => chunks.push(chunk), (error) => { throw error; });
@@ -168,7 +168,7 @@ test("LangGraph format turns a text action into words and the next inline action
 test("failed model calls leave the input action unresolved and retryable", async () => {
   const fetchImpl: typeof fetch = async () => json({ error: { message: "offline" } }, { status: 503 });
   const format = new OpenAICompatibleFormat({ fetchImpl });
-  await format.init({ connection: { baseUrl: "https://example.test/v1", apiKey: "secret", model: "test-model" } });
+  await format.init({ connection: { baseUrl: "https://example.test/v1", requestKey: async () => "secret", model: "test-model" } });
   const chunks: unknown[] = [];
   format.startStreaming(0, (chunk) => chunks.push(chunk), () => undefined);
   const event: ReaderEngineEvent = {
@@ -187,10 +187,27 @@ test("failed model calls leave the input action unresolved and retryable", async
 
 test("format requires user-supplied endpoint credentials and never stores them in state", async () => {
   const format = new OpenAICompatibleFormat({ fetchImpl: async () => json({}) });
-  await rejects(() => format.init({ connection: { baseUrl: "", apiKey: "secret" } }), /endpoint/);
+  await rejects(() => format.init({ connection: { baseUrl: "", requestKey: async () => "secret" } }), /endpoint/);
   await rejects(() => format.init({ connection: { baseUrl: "https://example.test/v1" } }), /API key/);
-  await format.init({ connection: { baseUrl: "https://example.test/v1", apiKey: "top-secret", model: "model" } });
+  await format.init({ connection: { baseUrl: "https://example.test/v1", requestKey: async () => "top-secret", model: "model" } });
   const serialized = JSON.stringify(format.getState());
   equal(serialized.includes("top-secret"), false);
   equal(serialized.includes("example.test"), false);
+});
+
+test("discovery and each completion obtain separate credentials and cancellation prevents dispatch", async () => {
+  let prompts = 0;
+  const headers: string[] = [];
+  const client = new OpenAICompatibleClient({ baseUrl: "https://example.test/v1", requestKey: async () => {
+    prompts++;
+    if (prompts === 3) throw new Error("Passkey cancelled");
+    return "test-" + prompts;
+  } }, async (url, init) => {
+    headers.push(new Headers(init?.headers).get("Authorization")!);
+    return String(url).endsWith("/models") ? json({ data: [{ id: "test" }] }) : json({ choices: [{ message: { content: "ok" } }] });
+  });
+  await client.complete([]);
+  await rejects(client.complete([]), /Passkey cancelled/);
+  equal(prompts, 3);
+  deepStrictEqual(headers, ["Bearer test-1", "Bearer test-2"]);
 });

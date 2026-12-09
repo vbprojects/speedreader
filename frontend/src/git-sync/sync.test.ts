@@ -31,7 +31,7 @@ class MemoryRepository extends SaveRepository {
   private files = new Map<string, { sha: string; bytes: Uint8Array<ArrayBuffer> }>();
   private history = new Map<string, Uint8Array<ArrayBuffer>[]>();
   readDelayMs = 0;
-  constructor() { super("https://github.com/person/saves", "test-token"); }
+  constructor() { super("https://github.com/person/saves", async () => "test-token"); }
   override async verify() {}
   override async read(path: string) {
     if (this.readDelayMs) await new Promise(resolve => setTimeout(resolve, this.readDelayMs));

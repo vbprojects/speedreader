@@ -21,8 +21,10 @@ export function decode(text: string) {
 export class SaveRepository {
   private api: string;
   private github: boolean;
-  constructor(url: string, private token: string) {
-    const repo = new URL(repositoryUrl(url));
+  private readonly address: string;
+  constructor(url: string, private requestKey: (address: string) => Promise<string>) {
+    this.address = repositoryUrl(url);
+    const repo = new URL(this.address);
     this.github = repo.origin === "https://github.com";
     this.api = (this.github ? "https://api.github.com" : repo.origin + "/api/v1") + "/repos" + repo.pathname;
   }
@@ -30,7 +32,7 @@ export class SaveRepository {
     const response = await fetch(this.api + path, {
       signal: AbortSignal.timeout(60_000),
       method, credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
-      headers: { Authorization: (this.github ? "Bearer " : "token ") + this.token,
+      headers: { Authorization: (this.github ? "Bearer " : "token ") + await this.requestKey(this.address),
         ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body && JSON.stringify(body),
     });

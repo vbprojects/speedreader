@@ -85,8 +85,8 @@ export class OpenAICompatibleFormat implements InteractiveFormat<OpenAICompatibl
   async init(input: OpenAICompatibleInput, savedState?: OpenAICompatibleState) {
     const connection = input?.connection;
     if (!connection?.baseUrl?.trim()) throw new Error("Enter an OpenAI-compatible endpoint before opening LLM Chat.");
-    if (!connection.apiKey?.trim()) throw new Error("Enter an API key before opening LLM Chat.");
-    const client = new OpenAICompatibleClient({ ...connection, baseUrl: normalizeOpenAIBaseUrl(connection.baseUrl), apiKey: connection.apiKey.trim() }, this.options.fetchImpl);
+    if (!connection.requestKey) throw new Error("Enter an API key before opening LLM Chat.");
+    const client = new OpenAICompatibleClient({ ...connection, baseUrl: normalizeOpenAIBaseUrl(connection.baseUrl) }, this.options.fetchImpl);
     this.graph = createLlmGraph({ client, checkpointer: this.options.checkpointer });
     this.state = initialState(savedState, connection.systemPrompt);
     return { initialState: this.getState(), title: "LLM Chat", author: "OpenAI-compatible endpoint" };

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CredentialVault } from "../ingestion/openai-compatible/credential-vault";
+import { requestKeyFrom, type CredentialVault } from "../ingestion/openai-compatible/credential-vault";
 import type { LibraryStore } from "../library/store";
 import type { Book } from "../db/types";
 import { repositoryUrl, SaveRepository } from "./repository";
@@ -14,7 +14,7 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
   const dialog = useRef<HTMLDialogElement>(null);
   const [url, setUrl] = useState("");
   const [saved, setSaved] = useState("");
-  const [token, setToken] = useState("");
+  const tokenInput = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
@@ -33,18 +33,14 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
     setBusy(true); setMessage(""); setResults([]);
     try {
       const address = repositoryUrl(url);
-      let access = token.trim();
-      if (!access) {
-        const unlocked = await credentials.unlock(credentialId, password);
-        if (unlocked.baseUrl !== address) throw new Error("Enter a token for this repository.");
-        access = unlocked.apiKey!;
+      if (tokenInput.current?.value.trim()) {
+        await credentials.save(credentialId, { baseUrl: address, apiKey: tokenInput.current.value.trim() });
+        setSaved(address); if (tokenInput.current) tokenInput.current.value = "";
+      } else if ((await credentials.metadata(credentialId))?.legacy) {
+        await credentials.unlock(credentialId, password);
       }
-      const repo = new SaveRepository(address, access);
+      const repo = new SaveRepository(address, requestKeyFrom(credentials, credentialId));
       const vault = await openVault(repo, password);
-      if (token.trim()) {
-        await credentials.save(credentialId, { baseUrl: address, apiKey: access });
-        setSaved(address); setToken("");
-      }
       for (const book of books.filter(supportsBook)) {
         const result = await syncBook(repo, vault, library, book, localStorage, reason =>
           window.confirm(reason === "rollback"
@@ -64,14 +60,14 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
       <p>Use a dedicated GitHub or Gitea repo. Grant this device read/write access to that repo only.</p>
       <fieldset disabled={busy}>
         <p><label>Private repository URL <input type="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder="https://github.com/owner/saves" /></label></p>
-        <p><label>Repository access token <input type="password" autoComplete="off" value={token} required={!saved || url !== saved}
-          placeholder={saved && url === saved ? "Saved on this device" : ""} onChange={e => setToken(e.target.value)} /></label></p>
+        <p><label>Repository access token <input type="password" autoComplete="off" ref={tokenInput} required={!saved || url !== saved}
+          placeholder={saved && url === saved ? "Saved on this device" : ""} /></label></p>
         <p><label>Vault passphrase <input type="password" autoComplete="off" required minLength={12} maxLength={1024} value={password} onChange={e => setPassword(e.target.value)} /></label></p>
         <p>Use the same passphrase on each device. It encrypts the repository saves. A device passkey protects the saved access token. Lost passphrases cannot be reset.</p>
         <button type="submit">Sync now</button>{" "}
         {saved && <button type="button" onClick={async () => {
           setBusy(true);
-          try { await credentials.delete(credentialId); setSaved(""); setToken(""); setPassword(""); setMessage("Device token forgotten."); }
+          try { await credentials.delete(credentialId); setSaved(""); if (tokenInput.current) tokenInput.current.value = ""; setPassword(""); setMessage("Device token forgotten."); }
           catch { setMessage("Could not remove the saved token."); }
           finally { setBusy(false); }
         }}>Forget device token</button>}{" "}

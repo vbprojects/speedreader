@@ -28,7 +28,13 @@ export async function passkeyKey(label: string, salt: Uint8Array<ArrayBuffer>, c
     result = assertion.clientExtensionResults.prf?.results?.first;
   }
   if (!result || result.byteLength !== 32) throw new Error("The selected passkey did not provide a vault key.");
-  const raw = ArrayBuffer.isView(result) ? new Uint8Array(result.buffer, result.byteOffset, result.byteLength).slice() : new Uint8Array(result);
-  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
-  return { credentialId, key };
+  const raw = ArrayBuffer.isView(result) ? new Uint8Array(result.buffer, result.byteOffset, result.byteLength) : new Uint8Array(result);
+  const bytes = new Uint8Array(raw);
+  try {
+    const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+    return { credentialId, key };
+  } finally {
+    bytes.fill(0);
+    raw.fill(0);
+  }
 }

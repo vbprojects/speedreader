@@ -46,6 +46,7 @@ per browser profile. **Forget device token** removes the local credential.
 Revoke the token at the host to invalidate other copies.
 
 Speedreader encrypts device tokens and remembered LLM API keys in IndexedDB using a PRF-capable passkey. Its private signing key stays with the authenticator. Use HTTPS or localhost. To move an existing credential, unlock it once with its old passphrase and create a passkey. Keep access to your passkey provider or re-enter the token or API key. The repository passphrase still unlocks the separate repository encryption key.
+Each authenticated Git or LLM HTTP request requires a fresh passkey PRF operation. Model discovery and chat completion are separate requests. With Remember turned off, the LLM connection keeps only an encrypted session record. During enrollment and when constructing the provider's Authorization header, the browser handles the raw token. Browser debugging tools can inspect it. Keeping provider credentials entirely outside the browser requires a trusted backend.
 The repo contains a versioned vault header and authenticated, encrypted snapshots
 with keyed filenames. Keep the passphrase independently. Resetting a Git login
 cannot recover the vault. Hosts can still see commit times, sizes and authors.

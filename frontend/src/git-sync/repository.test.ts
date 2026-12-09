@@ -24,7 +24,7 @@ test("private vault survives a new client, rejects wrong passphrases and binds c
     return content ? Response.json({ type: "file", sha: "1".repeat(40), encoding: "base64", content })
       : new Response(null, { status: 404 });
   });
-  const repo = new SaveRepository("https://github.com/person/saves", "disposable");
+  const repo = new SaveRepository("https://github.com/person/saves", async () => "disposable");
   const first = await openVault(repo, "test passphrase 1");
   const path = await first.path("book");
   const ciphertext = await first.seal(path, "book save");
@@ -37,6 +37,23 @@ test("private vault survives a new client, rejects wrong passphrases and binds c
 
 test("an expired credential fails before any repo files are fetched or written", async t => {
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
-  await assert.rejects(openVault(new SaveRepository("https://github.com/person/saves", "expired"), "test passphrase 1"), /401/);
+  await assert.rejects(openVault(new SaveRepository("https://github.com/person/saves", async () => "expired"), "test passphrase 1"), /401/);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("each Git fetch uses a fresh credential and denial prevents a request", async t => {
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seen.push(new Headers(init.headers).get("Authorization")!);
+    return Response.json({ private: true });
+  });
+  let prompts = 0;
+  const repo = new SaveRepository("https://github.com/person/saves", async () => {
+    if (++prompts === 3) throw new Error("Cancelled");
+    return "test-" + prompts;
+  });
+  await repo.verify();
+  await repo.verify();
+  await assert.rejects(repo.verify(), /Cancelled/);
+  assert.deepEqual(seen, ["Bearer test-1", "Bearer test-2"]);
 });

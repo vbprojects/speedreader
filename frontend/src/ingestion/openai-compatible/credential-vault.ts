@@ -1,5 +1,5 @@
 import { passkeyKey } from "./passkey";
-import type { OpenAICompatibleConnection } from "./types";
+interface VaultCredential { baseUrl: string; model?: string; apiKey: string }
 
 export const LLM_CREDENTIAL_ID = "openai-compatible:default";
 export const PBKDF2_ITERATIONS = 600_000;
@@ -41,8 +41,8 @@ export interface CredentialRecordStore {
 
 export interface CredentialVault {
   metadata(id: string): Promise<CredentialMetadata | null>;
-  save(id: string, connection: OpenAICompatibleConnection): Promise<void>;
-  unlock(id: string, passphrase?: string): Promise<OpenAICompatibleConnection>;
+  save(id: string, connection: VaultCredential): Promise<void>;
+  unlock(id: string, passphrase?: string): Promise<VaultCredential>;
   delete(id: string): Promise<void>;
 }
 
@@ -200,11 +200,11 @@ export class EncryptedCredentialVault implements CredentialVault {
     };
   }
 
-  async save(id: string, connection: OpenAICompatibleConnection): Promise<void> {
+  async save(id: string, connection: VaultCredential): Promise<void> {
     await this.write(id, connection, await this.store.get(id));
   }
 
-  private async write(id: string, connection: OpenAICompatibleConnection, existing: EncryptedCredentialRecord | null) {
+  private async write(id: string, connection: VaultCredential, existing: EncryptedCredentialRecord | null) {
     if (id.length === 0 || id.length > 256) throw new Error("The credential identifier is invalid.");
     if (!connection.apiKey?.trim()) throw new Error("An API key is required.");
     if (connection.apiKey.length > 16_384) throw new Error("The API key is too large.");
@@ -221,12 +221,12 @@ export class EncryptedCredentialVault implements CredentialVault {
       model: connection.model,
     };
     const { key, credentialId } = await this.obtainKey(id, salt, existing?.credentialId);
-    const plaintext = ownedBytes(new TextEncoder().encode(JSON.stringify({ apiKey: connection.apiKey })));
+    const plaintext = new TextEncoder().encode(JSON.stringify({ apiKey: connection.apiKey }));
     const ciphertext = await this.cryptoImpl.subtle.encrypt(
       { name: "AES-GCM", iv, additionalData: additionalData(recordBase), tagLength: 128 },
       key,
       plaintext,
-    );
+    ).finally(() => plaintext.fill(0));
     await this.store.put({
       ...recordBase,
       salt: bytesToBase64(salt),
@@ -239,14 +239,15 @@ export class EncryptedCredentialVault implements CredentialVault {
     }, existing?.ciphertext ?? null);
   }
 
-  async unlock(id: string, passphrase?: string): Promise<OpenAICompatibleConnection> {
+  async unlock(id: string, passphrase?: string): Promise<VaultCredential> {
     if ((passphrase?.length ?? 0) > 1024) throw new Error("Unable to unlock the saved API key. Check the vault passphrase.");
     const record = await this.store.get(id);
     if (!record) throw new Error("No encrypted API key is saved on this device.");
     validateRecord(record);
     if (record.id !== id) throw new Error("Unexpected credential record.");
+    if (record.schemaVersion === 1 && !passphrase) throw new Error("Unlock the legacy credential before use.");
     const passkey = record.schemaVersion === 2 ? await this.obtainKey(id, base64ToBytes(record.salt, 16), record.credentialId) : undefined;
-    let connection: OpenAICompatibleConnection;
+    let connection: VaultCredential;
     try {
       const salt = base64ToBytes(record.salt, 16);
       const iv = base64ToBytes(record.iv, 12);
@@ -258,7 +259,9 @@ export class EncryptedCredentialVault implements CredentialVault {
         key,
         ciphertext,
       );
-      const decoded = JSON.parse(new TextDecoder().decode(plaintext)) as { apiKey?: unknown };
+      let decoded: { apiKey?: unknown };
+      try { decoded = JSON.parse(new TextDecoder().decode(plaintext)); }
+      finally { new Uint8Array(plaintext).fill(0); }
       if (typeof decoded.apiKey !== "string" || !decoded.apiKey || decoded.apiKey.length > 16_384) {
         throw new Error("Invalid decrypted API key.");
       }
@@ -273,4 +276,25 @@ export class EncryptedCredentialVault implements CredentialVault {
   async delete(id: string): Promise<void> {
     await this.store.delete(id);
   }
+}
+
+/** Keep only ciphertext for connections that expire when the reader closes. */
+export function sessionVault(): CredentialVault {
+  const records = new Map<string, EncryptedCredentialRecord>();
+  return new EncryptedCredentialVault({
+    async get(id) { return records.get(id) ?? null; },
+    async put(record, expected) {
+      if ((records.get(record.id)?.ciphertext ?? null) !== expected) throw new Error("Credential changed.");
+      records.set(record.id, record);
+    },
+    async delete(id) { records.delete(id); },
+  });
+}
+
+export function requestKeyFrom(vault: CredentialVault, id: string) {
+  return async (destination: string) => {
+    const unlocked = await vault.unlock(id);
+    if (unlocked.baseUrl !== destination) throw new Error("Enter a credential for this endpoint.");
+    return unlocked.apiKey;
+  };
 }
