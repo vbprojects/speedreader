@@ -159,7 +159,7 @@ import type { TwineEngine } from "../twine-formats";
       });
       // Harlowe exposes Engine and State to story scripts inside its closure.
       // Capture only passage navigation in this frame while the engine starts.
-      let harlowe: { enter: (name: string) => void; current: () => string } | undefined;
+      let harlowe: { enter: (name: string) => void; current: () => string; render?(name: string, original?: string, replacement?: string): void; variable?(name: string): unknown } | undefined;
       if (engine === "Harlowe" && launch.actions) {
         document.addEventListener("speedreader:harlowe-ready", event => {
           harlowe = (event as CustomEvent<typeof harlowe>).detail;
@@ -167,7 +167,15 @@ import type { TwineEngine } from "../twine-formats";
         html += '<script role="script" type="text/twine-javascript">' +
           'if (typeof Engine !== "undefined" && typeof Engine.goToPassage === "function" && typeof State !== "undefined") {' +
           'document.dispatchEvent(new CustomEvent("speedreader:harlowe-ready", { detail: {' +
-          'enter: function(name) { Engine.goToPassage(name); }, current: function() { return State.passage; }' +
+          'enter: function(name) { Engine.goToPassage(name); }, current: function() { return State.passage; },' +
+          'variable: function(name) { return name[0] === "$" ? State.variables[name.slice(1)] : undefined; },' +
+          'render: typeof Passages !== "undefined" && typeof Passages.get === "function" && typeof Engine.showPassage === "function" ? function(name, original, replacement) {' +
+          'if (name !== State.passage) throw Error("The active passage changed.");' +
+          'if (replacement === undefined) { Engine.showPassage(name); return; }' +
+          'var p = Passages.get(name); if (!p || typeof p.set !== "function" || p.get("source") !== original) throw Error("Passage source has changed.");' +
+          'function clear() { if (Passages.clearTreeCache) Passages.clearTreeCache(); }' +
+          'try { p.set("source", replacement); clear(); Engine.showPassage(name); } finally { p.set("source", original); clear(); }' +
+          '} : undefined' +
           '} })); }<' + '/script>';
       }
       document.write(html);
@@ -353,7 +361,7 @@ import type { TwineEngine } from "../twine-formats";
                 finally { readerAction = false; pending = undefined; }
               }, () => port.postMessage({ epoch: launch.epoch, type: "debug-closed" }),
               { css: storyToolsCss, palette: storyTheme(launch.theme ?? "light"), passages: readPassages,
-                engine, liveTargets: () => storyActions.renderedDestinations(document, engine), currentName: runtimePassage, enter: enterPassage() });
+                engine, render: harlowe?.render, variable: harlowe?.variable, liveTargets: () => storyActions.renderedDestinations(document, engine), currentName: runtimePassage, enter: enterPassage() });
               debug.open();
             } catch (error) { port.postMessage({ epoch: launch.epoch, type: "debug-closed", error: String(error).slice(0, 512) }); }
             return;

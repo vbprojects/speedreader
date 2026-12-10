@@ -1,6 +1,7 @@
 // Bundled into the isolated story frame. Debugging never sends game objects,
 // passage source or executable expressions to the application.
 import type { TwineEngine } from "../twine-formats";
+import { assumeBranch, harloweChecks, passageChecks, type PassageCheck } from "./passage-checks";
 import { possibleDestinations } from "./passage-destinations";
 import type { PassageSnapshot } from "./story-actions";
 
@@ -10,6 +11,8 @@ interface DebugPanelOptions {
   palette: Record<string, string>;
   passages: () => Passage[];
   engine?: TwineEngine;
+  render?(name: string, original?: string, replacement?: string): void;
+  variable?(name: string): unknown;
   liveTargets?: () => string[];
   currentName?: () => string | undefined;
   enter?: (name: string) => void;
@@ -17,7 +20,8 @@ interface DebugPanelOptions {
 export interface DebugRuntime {
   State: { variables: Record<string, unknown>; temporary: Record<string, unknown>; passage: string; length: number; size: number };
   Story: { filter?(predicate: () => boolean): Passage[]; lookupWith(predicate: () => boolean): Passage[] };
-  Engine: { play(title: string): void; backward(): boolean; forward(): boolean };
+  Config?: { passages: { onProcess?: ((p: {title: string; text: string; tags: string[]}) => string) | null } };
+  Engine: { show?(): void; play(title: string): void; backward(): boolean; forward(): boolean };
 }
 
 function jsonData(value: unknown, ancestors = new Set<object>()): boolean {
@@ -53,6 +57,9 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
   root.innerHTML = `<dialog class="story-debugger story-tools story-glass" aria-labelledby="heading">
   <header><h2 id="heading">Story debugger</h2><button id="close">Close</button></header>
   <nav aria-label="Passage history"><button id="back">Back</button> <button id="forward">Forward</button></nav>
+  <section id="roll"><h3>Current screen</h3><p>Rendering again repeats passage effects and draws fresh random values. Previously stored rolls keep their values.</p><button id="reroll">Reroll current screen</button>
+  <div id="condition-tools"><label>Passage conditions<select id="checks"></select></label><p id="checked"></p>
+  <button id="assume">Render with this branch selected</button><p>The assumption applies to this render. Story variables keep their values unless passage code changes them.</p></div></section>
   <section id="state"><h3>Variables</h3><label>Search names or values<input type="search" id="query"></label>
   <label>Story and temporary variables<select id="variables"></select></label>
   <label>Value (JSON)<textarea id="value" rows="3"></textarea></label><button id="apply">Apply value</button></section>
@@ -78,7 +85,7 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
   const nextPassages = element<HTMLSelectElement>("#next-passages");
   let nextOrigin = "";
   const variables = element<HTMLSelectElement>("#variables"), editor = element<HTMLTextAreaElement>("#value");
-  const passages = element<HTMLSelectElement>("#passages"), status = element("output");
+  const passages = element<HTMLSelectElement>("#passages"), status = element("output[role=status]");
   let original = "", editedTurn = -1;
   let catalog = new Map<string, string>();
   const authoredTargets = new Map<string, string[]>();
@@ -162,6 +169,7 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     const name = activeName();
     if (lastActive !== name && name && !element<HTMLInputElement>("#search").value && catalog.has(name)) passages.value = name;
     lastActive = name;
+    updateChecks(name);
     preview();
     element("#current").textContent = name ? "Outcomes in " + name : "Current outcomes";
     const list = element("#outcomes"), page = snapshot();
@@ -188,7 +196,66 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     const next: unknown = JSON.parse(editor.value);
     if (!jsonData(next)) throw new Error("Enter a finite JSON value.");
     record("debug-variable", name, () => { values[key] = next; }, editor.value);
-    listVariables(); status.textContent = "Updated " + name + ".";
+    listVariables(); refresh(); status.textContent = "Updated " + name + ".";
+  });
+  const checkSelect = element<HTMLSelectElement>("#checks");
+  let checks: PassageCheck[] = [], checkSource: string | undefined;
+  function checkedValues() {
+    const check = checks[checkSelect.selectedIndex];
+    element("#checked").textContent = check?.refs.map(ref => {
+      if (!game) {
+        const value = options?.variable?.(ref);
+        return ref + " = " + (value === undefined ? "unavailable" : inspectVariable(value).text.slice(0, 120));
+      }
+      let value: unknown = bag(ref);
+      for (const part of ref.slice(1).split(".")) {
+        value = value == null ? undefined : Object.getOwnPropertyDescriptor(Object(value), part)?.value;
+      }
+      return ref + " = " + (value === undefined ? "unset or unavailable" : inspectVariable(value).text.slice(0, 120));
+    }).join(", ") || "";
+    element<HTMLButtonElement>("#assume").disabled = !check || (!options?.render && !(game?.Config?.passages && game.Engine.show));
+  }
+  function updateChecks(name: string | undefined) {
+    const source = name && catalog.get(name);
+    if (source !== checkSource) {
+      checkSource = source;
+      checks = source ? game ? passageChecks(source) : options?.engine === "Harlowe" ? harloweChecks(source) : [] : [];
+      checkSelect.replaceChildren();
+      checks.forEach((check, i) => option(checkSelect, String(i), check.expression));
+      if (!checks.length) option(checkSelect, "", "No passage conditions found");
+    }
+    checkedValues();
+  }
+  checkSelect.onchange = checkedValues;
+  element("#roll").hidden = !game?.Engine.show && !enter;
+  element("#condition-tools").hidden = !game && options?.engine !== "Harlowe";
+  element("#reroll").onclick = () => attempt(() => {
+    const name = activeName();
+    if (!name) return;
+    record("debug-reroll", name, () => game?.Engine.show ? game.Engine.show() : options?.render ? options.render(name) : enter?.(name));
+    listVariables(); refresh();
+  });
+  element("#assume").onclick = () => attempt(() => {
+    const name = activeName(), check = checks[checkSelect.selectedIndex], config = game?.Config?.passages;
+    if (check && name && name === lastActive && checkSource && options?.render) {
+      record("debug-condition", check.expression, () => options.render!(name, checkSource, assumeBranch(checkSource!, check)));
+      refresh(); status.textContent = "Rendered with the selected condition assumed."; return;
+    }
+    if (!check || !config || !game?.Engine.show || name !== lastActive) throw new Error("Review the current passage first.");
+    const prior = config.onProcess;
+    let applied = false;
+    const override: NonNullable<typeof prior> = passage => {
+      if (passage.title !== name || passage.text !== checkSource) return prior ? prior(passage) : passage.text;
+      applied = true;
+      const text = assumeBranch(passage.text, check);
+      return prior ? prior({ ...passage, text }) : text;
+    };
+    record("debug-condition", check.expression, () => {
+      config.onProcess = override;
+      try { game.Engine.show!(); } finally { if (config.onProcess === override) config.onProcess = prior; }
+    });
+    listVariables(); refresh();
+    status.textContent = applied ? "Rendered with the selected branch." : "The engine did not process the selected passage.";
   });
   function navigateHistory(direction: "backward" | "forward") {
     attempt(() => {
