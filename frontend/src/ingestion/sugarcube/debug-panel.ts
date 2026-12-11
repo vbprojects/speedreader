@@ -1,6 +1,7 @@
 // Bundled into the isolated story frame. Debugging never sends game objects,
 // passage source or executable expressions to the application.
 import type { TwineEngine } from "../twine-formats";
+import { passageCalls, forceResult } from "./function-results";
 import { assumeBranch, harloweChecks, passageChecks, type PassageCheck } from "./passage-checks";
 import { possibleDestinations } from "./passage-destinations";
 import type { PassageSnapshot } from "./story-actions";
@@ -59,7 +60,11 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
   <nav aria-label="Passage history"><button id="back">Back</button> <button id="forward">Forward</button></nav>
   <section id="roll"><h3>Current screen</h3><p>Rendering again repeats passage effects and draws fresh random values. Previously stored rolls keep their values.</p><button id="reroll">Reroll current screen</button>
   <div id="condition-tools"><label>Passage conditions<select id="checks"></select></label><p id="checked"></p>
-  <button id="assume">Render with this branch selected</button><button id="release">Clear forced condition</button><p id="forced"></p><p>The assumption stays active for this screen until cleared. Story variables keep their values unless passage code changes them.</p></div></section>
+  <button id="assume">Render with this branch selected</button><button id="release">Clear forced condition</button><p id="forced"></p><p>The assumption stays active for this screen until cleared. Story variables keep their values unless passage code changes them.</p></div>
+  <div id="function-tools"><label>Function calls in this passage<select id="calls"></select></label>
+  <label>Return value (JSON)<input id="result" value="1"></label>
+  <button id="force-result">Force function result</button><button id="clear-result">Clear function result</button>
+  <p id="forced-result"></p></div></section>
   <section id="state"><h3>Variables</h3><label>Search names or values<input type="search" id="query"></label>
   <label>Story and temporary variables<select id="variables"></select></label>
   <p id="path"></p><div id="browse"><label>Object properties<select id="properties"></select></label><button id="step">Open property</button></div>
@@ -195,7 +200,7 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     try { status.textContent = ""; action(); }
     catch (error) { status.textContent = error instanceof Error ? error.message : String(error); }
   }
-  let forced: { name: string; expression: string; release(): void } | undefined;
+  let forced: { name: string; check?: PassageCheck; fn?: { name: string; json: string }; release(): void } | undefined;
   function release() { forced?.release(); forced = undefined; }
   function refresh() {
     if (forced && activeName() !== forced.name) release();
@@ -208,8 +213,10 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     if (lastActive !== name && name && !element<HTMLInputElement>("#search").value && catalog.has(name)) passages.value = name;
     lastActive = name;
     updateChecks(name);
-    element("#forced").textContent = forced ? "Forced: " + forced.expression : "";
-    element("#release").hidden = !forced;
+    element("#forced").textContent = forced?.check ? "Forced: " + forced.check.expression : "";
+    element("#release").hidden = !forced?.check;
+    element("#forced-result").textContent = forced?.fn ? forced.fn.name + " returns " + forced.fn.json : "";
+    element("#clear-result").hidden = !forced?.fn;
     preview();
     element("#current").textContent = name ? "Outcomes in " + name : "Current outcomes";
     const list = element("#outcomes"), page = snapshot();
@@ -260,6 +267,12 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     if (source !== checkSource) {
       checkSource = source;
       checks = source ? game ? passageChecks(source) : options?.engine === "Harlowe" ? harloweChecks(source) : [] : [];
+      const callSelect = element<HTMLSelectElement>("#calls");
+      callSelect.replaceChildren();
+      const names = new Set(passageCalls(source ?? "", options?.engine === "Harlowe").map(call => call.name));
+      for (const fn of names) option(callSelect, fn, fn);
+      if (!names.size) option(callSelect, "", "No supported calls found");
+      element<HTMLButtonElement>("#force-result").disabled = !names.size;
       checkSelect.replaceChildren();
       checks.forEach((check, i) => option(checkSelect, String(i), check.expression));
       if (!checks.length) option(checkSelect, "", "No passage conditions found");
@@ -275,15 +288,25 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     record("debug-reroll", name, () => game?.Engine.show ? game.Engine.show() : options?.render ? options.render(name) : enter?.(name));
     listVariables(); refresh();
   });
-  element("#assume").onclick = () => attempt(() => {
-    const name = activeName(), check = checks[checkSelect.selectedIndex], config = game?.Config?.passages;
-    if (!check || !name || name !== lastActive || !checkSource) throw new Error("Review the current passage first.");
-    const source = checkSource, replacement = assumeBranch(source, check);
+  element("#function-tools").hidden = !(options?.render || (game?.Config?.passages && game.Engine.show));
+  function renderOverrides(kind: string, label: string, check?: PassageCheck, fn?: { name: string; json: string }) {
+    const name = activeName(), config = game?.Config?.passages;
+    if (!name || name !== lastActive || !checkSource) throw new Error("Review the current passage first.");
+    const source = checkSource;
+    let replacement = check ? assumeBranch(source, check) : source;
+    if (fn) {
+      const harlowe = options?.engine === "Harlowe";
+      replacement = forceResult(replacement, passageCalls(replacement, harlowe), fn.name, fn.json, harlowe);
+    }
     release();
-    record("debug-condition", check.expression, () => {
+    record(kind, label, () => {
+      if (!check && !fn) {
+        if (options?.render) options.render(name); else game?.Engine.show?.();
+        return;
+      }
       if (options?.render) {
         const restore = options.render(name, source, replacement);
-        if (restore) forced = { name, expression: check.expression, release: restore };
+        if (restore) forced = { name, check, fn, release: restore };
       } else {
         if (!config || !game?.Engine.show) throw new Error("This engine cannot force this condition.");
         const prior = config.onProcess;
@@ -294,7 +317,7 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
           return prior ? prior({ ...passage, text: replacement }) : replacement;
         };
         config.onProcess = override;
-        forced = { name, expression: check.expression, release() { if (config.onProcess === override) config.onProcess = prior; } };
+        forced = { name, check, fn, release() { if (config.onProcess === override) config.onProcess = prior; } };
         try {
           game.Engine.show();
           if (!applied) throw new Error("The engine did not process the selected passage.");
@@ -302,16 +325,18 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
       }
     });
     listVariables(); refresh();
+  }
+  element("#assume").onclick = () => attempt(() => {
+    const check = checks[checkSelect.selectedIndex];
+    if (check) renderOverrides("debug-condition", check.expression, check, forced?.fn);
   });
-  element("#release").onclick = () => attempt(() => {
-    const name = activeName();
-    if (!name || !forced) return;
-    record("debug-clear-condition", name, () => {
-      release();
-      if (options?.render) options.render(name); else game?.Engine.show?.();
-    });
-    listVariables(); refresh();
+  element("#release").onclick = () => attempt(() => renderOverrides("debug-clear-condition", "Clear condition", undefined, forced?.fn));
+  element("#force-result").onclick = () => attempt(() => {
+    const name = element<HTMLSelectElement>("#calls").value;
+    const json = element<HTMLInputElement>("#result").value.trim();
+    if (name) renderOverrides("debug-function", name + " = " + json, forced?.check, { name, json });
   });
+  element("#clear-result").onclick = () => attempt(() => renderOverrides("debug-clear-function", "Clear result", forced?.check));
   function navigateHistory(direction: "backward" | "forward") {
     attempt(() => {
       record("debug-history", direction, () => {

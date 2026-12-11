@@ -3,11 +3,15 @@ interface Edit { start: number; end: number; text: string }
 interface Branch { edit: Edit; parent?: Branch; previous?: Branch }
 export interface PassageCheck { expression: string; refs: string[]; branch: Branch }
 
+export function sugarCubeMacros() {
+  return /<!--[^]*?-->|\/\*[^]*?\*\/|\/%[^]*?%\/|"""[^]*?"""|\{\{\{[^]*?\}\}\}|<<(script|stylesheet)\b[^]*?<<\/\1>>|<(nowiki|script|style|pre)\b[^>]*>[^]*?<\/\2>|<<((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|(?!>>)[^"'`])*)>>/gi;
+}
+
 export function passageChecks(source: string): PassageCheck[] {
   const checks: PassageCheck[] = [];
   const stack: (Branch | undefined)[] = [];
   // Consume whole macros, including quoted delimiters. Ignore literal/code regions.
-  const tokens = /<!--[^]*?-->|\/\*[^]*?\*\/|\/%[^]*?%\/|"""[^]*?"""|\{\{\{[^]*?\}\}\}|<<(script|stylesheet)\b[^]*?<<\/\1>>|<(nowiki|script|style|pre)\b[^>]*>[^]*?<\/\2>|<<((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|(?!>>)[^"'`])*)>>/gi;
+  const tokens = sugarCubeMacros();
   for (const token of source.matchAll(tokens)) {
     const body = token[3]?.trim();
     if (!body) continue;
