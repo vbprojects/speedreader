@@ -71,11 +71,19 @@ export function readJournal(entries: [string, string][]) {
 }
 
 export interface Runtime {
-  State?: { passage?: string };
+  State?: { passage?: string; variables?: Record<string, unknown> };
   Config?: { saves?: { isAllowed?(): boolean } };
   Dialog?: { isOpen(): boolean; close(): void };
-  Engine?: { show(): void };
-  Save?: { disk?: { load(event: { target: { files: Blob[] } }): Promise<unknown> }; base64?: { save(): string; load?(value: string): Promise<unknown> }; serialize?(): string; deserialize?(value: string): unknown };
+  Engine?: { show(): void; state?: string; States?: { Init: string } };
+  state?: {
+    marshal(length?: number): unknown;
+    unmarshal(data: unknown): void;
+    top: unknown;
+    active: { sidx?: number };
+    setActiveState(entry: unknown): { title: string };
+    display(title: string, link: null, mode: "replace"): void;
+  };
+  Save?: { disk?: { load(event: { target: { files: Blob[] } }): Promise<unknown> }; base64?: { save(metadata?: object): string; load?(value: string): Promise<unknown> }; serialize?(): string; deserialize?(value: string): unknown };
 }
 export function nativeCheckpoint(game?: Runtime): string | undefined {
   if (game?.Save?.base64) return game.Save.base64.save();

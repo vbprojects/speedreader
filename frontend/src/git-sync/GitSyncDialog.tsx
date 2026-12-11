@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CredentialVault } from "../ingestion/openai-compatible/credential-vault";
 import type { LibraryStore } from "../library/store";
 import type { Book } from "../db/types";
+import { engineForFormat } from "../ingestion/twine-formats";
 import { repositoryUrl, SaveRepository } from "./repository";
 import { openVault } from "./crypto";
 import { supportsBook, syncBook, type ConflictChoice, type ConflictReason } from "./sync";
@@ -20,7 +21,7 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
   const [message, setMessage] = useState("");
   const [results, setResults] = useState<string[]>([]);
   const [conflict, setConflict] = useState<{
-    title: string; reason: ConflictReason; choose: (choice: ConflictChoice) => void;
+    title: string; story: boolean; slot?: string; reason: ConflictReason; choose: (choice: ConflictChoice) => void;
   } | null>(null);
   const session = useRef<Awaited<ReturnType<CredentialVault["openSession"]>> | null>(null);
   const pending = useRef<((choice: ConflictChoice) => void) | null>(null);
@@ -52,11 +53,11 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
       const repo = new SaveRepository(address, session.current.requestKey);
       const vault = await openVault(repo, password);
       for (const book of books.filter(supportsBook)) {
-        const result = await syncBook(repo, vault, library, book, localStorage, reason =>
+        const result = await syncBook(repo, vault, library, book, localStorage, (reason, slot) =>
           new Promise<ConflictChoice>(resolve => {
             if (!dialog.current) return resolve("skip");
             pending.current = resolve;
-            setConflict({ title: book.title, reason, choose: choice => {
+            setConflict({ title: book.title, story: !!engineForFormat(book.format), slot, reason, choose: choice => {
               pending.current = null;
               setConflict(null);
               resolve(choice);
@@ -94,7 +95,7 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
         <button type="button" onClick={onClose}>Close</button>
       </fieldset>
       {conflict && <fieldset>
-        <legend>Save conflict for “{conflict.title}”</legend>
+        <legend>Save conflict for “{conflict.title}” {conflict.slot && " · " + conflict.slot}</legend>
         <p role="alert">{conflict.reason === "rollback"
           ? "The cloud revision failed the rollback check. Upload this device’s save as a new revision or skip this book."
           : conflict.reason === "missing"
@@ -102,7 +103,8 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
             : "Using the cloud save replaces this device’s progress. Using the local save uploads it as a new cloud revision."}</p>
         {conflict.reason === "conflict" && <button type="button" onClick={() => conflict.choose("cloud")}>Use cloud save</button>}{" "}
         <button type="button" onClick={() => conflict.choose("local")}>Use local save</button>{" "}
-        <button type="button" onClick={() => conflict.choose("skip")}>Skip this book</button>
+        {conflict.story && conflict.reason === "conflict" && <button type="button" onClick={() => conflict.choose("both")}>Keep both</button>}{" "}
+        <button type="button" onClick={() => conflict.choose("skip")}>{conflict.slot ? "Skip this slot" : "Skip this save"}</button>
       </fieldset>}
       <p role="status">{busy ? conflict ? "" : "Working…" : message}</p>
       <ul>{results.map((line, i) => <li key={i}>{line}</li>)}</ul>

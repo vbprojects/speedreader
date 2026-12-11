@@ -199,5 +199,5 @@ export function createStorageBridge(
       for (const [key, value] of put) changed(local.set(privatePrefix + key, value));
     },
   };
-  return { journal, local: storage(local), session: storage(session), flush: () => pump("urgent"), restart, dispose };
+  return { journal, snapshot, local: storage(local), session: storage(session), flush: () => pump("urgent"), restart, dispose };
 }

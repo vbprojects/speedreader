@@ -7,13 +7,15 @@
 import type { Book, CoverImage, Db, ReaderState, StoredInteractiveSource, StoredStream } from "./types";
 import { storyBlobs } from "../ingestion/sugarcube/source-blobs";
 import { appendToWordStream } from "../ingestion/interactive";
+import type { StorySlot } from "./story-slots";
 
 import { STORE_PUBLISHED, STORE_PUBLISHED_USAGE, STORE_PUBLISHED_BUDGET, PUBLISHED_STORES,
   loadPublished, commitPublished, getPublishedUsage, inspectPublishedRecovery, replacePublished,
   guardPublishedStateWrite, removePublishedInTransaction } from "./published-storage";
 
 const DB_NAME = "speedreader";
-const DB_VERSION = 4;
+const DB_VERSION = 5;
+const STORE_SLOTS = "storySlots";
 
 const STORE_BOOKS = "books";
 const STORE_STREAMS = "streams";
@@ -27,6 +29,7 @@ function openDb(invalidate: () => void): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_SLOTS)) db.createObjectStore(STORE_SLOTS, { keyPath: ["bookId", "id"] });
       if (!db.objectStoreNames.contains(STORE_PUBLISHED)) db.createObjectStore(STORE_PUBLISHED, { keyPath: ["bookId", "area", "key"] });
       if (!db.objectStoreNames.contains(STORE_PUBLISHED_USAGE)) db.createObjectStore(STORE_PUBLISHED_USAGE, { keyPath: "bookId" });
       if (!db.objectStoreNames.contains(STORE_PUBLISHED_BUDGET)) db.createObjectStore(STORE_PUBLISHED_BUDGET, { keyPath: "id" });
@@ -328,9 +331,32 @@ export class IndexedDb implements Db {
     await txDone(tx);
   }
 
+  async storySlots(bookId: string, special?: "auto" | "quick" | "recovery"): Promise<StorySlot[]> {
+    const db = await this.db();
+    const range = special === "auto" ? IDBKeyRange.bound([bookId, "auto-0"], [bookId, "auto-4"])
+      : special ? IDBKeyRange.only([bookId, special]) : IDBKeyRange.bound([bookId], [bookId, []]);
+    return reqResult(db.transaction(STORE_SLOTS).objectStore(STORE_SLOTS).getAll(range));
+  }
+
+  async writeSlot(slot: StorySlot, expected: string | null) {
+    const db = await this.db();
+    const tx = db.transaction([STORE_SLOTS, STORE_BOOKS], "readwrite");
+    const store = tx.objectStore(STORE_SLOTS);
+    const book = tx.objectStore(STORE_BOOKS).getKey(slot.bookId);
+    const current = store.get([slot.bookId, slot.id]);
+    let conflict = false;
+    current.onsuccess = () => {
+      if (!book.result || (current.result?.revision ?? null) !== expected) conflict = true;
+      else store.put(slot);
+    };
+    await txDone(tx);
+    if (conflict) throw new Error("The story or save slot changed. Refresh and try again.");
+  }
+
   async deleteBookCascade(bookId: string): Promise<void> {
     const db = await this.db();
-    const tx = db.transaction([STORE_BOOKS, STORE_STREAMS, STORE_STATES, STORE_SOURCES, STORE_FILES, ...PUBLISHED_STORES], "readwrite");
+    const tx = db.transaction([STORE_BOOKS, STORE_STREAMS, STORE_STATES, STORE_SOURCES, STORE_FILES, STORE_SLOTS, ...PUBLISHED_STORES], "readwrite");
+    tx.objectStore(STORE_SLOTS).delete(IDBKeyRange.bound([bookId], [bookId, []]));
     removePublishedInTransaction(tx, bookId);
     tx.objectStore(STORE_BOOKS).delete(bookId);
     tx.objectStore(STORE_STREAMS).delete(bookId);

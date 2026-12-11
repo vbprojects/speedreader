@@ -4,6 +4,8 @@ import { storyBlobs } from "../ingestion/sugarcube/source-blobs";
 import { LegacyStorageError, PROTOCOL_VERSION, type Snapshot } from "../ingestion/sugarcube/storage-protocol";
 import { createPublishedSession, type PublishedSession, type PublishedSessionStatus } from "./published-session";
 import { PublishedStorageTools } from "./PublishedStorageTools";
+import { SaveManager } from "./SaveManager";
+import { parseCheckpoint, type Checkpoint } from "../db/story-slots";
 import { acquireStoryAdvisory, type StoryAdvisoryStatus } from "./story-session";
 
 import type { StorySessionProps } from "./StoryReader";
@@ -34,6 +36,8 @@ export function PublishedStory({
   const toggleDebug = useRef<(open: boolean) => void>(undefined);
   const wordstreamVisible = reading && !debugOpen && !passage?.publishedScreen;
   const importNative = useRef<(file: File) => Promise<void>>(undefined);
+  const capture = useRef<() => Promise<Checkpoint>>(undefined);
+  const restoreRuntime = useRef<string>(undefined);
   const mount = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState(initialStatus);
   const [leaving, setLeaving] = useState(false);
@@ -58,7 +62,7 @@ export function PublishedStory({
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let previousPassage: PassageSnapshot | undefined;
     let requestId = 0;
-    let reply: ((ok: boolean, message?: string) => void) | undefined;
+    let reply: ((ok: boolean, message?: string, checkpoint?: Checkpoint) => void) | undefined;
     setDebugOpen(false); setActionsOpen(false);
     setPassage(undefined); setSidebarError(""); setJournalError("");
     cursor.current = { turn: -1, index: 0 };
@@ -128,18 +132,24 @@ export function PublishedStory({
           setDebugOpen(open);
           thisPort.postMessage({ epoch, type: "debug-panel", open });
         };
-        function request(message: Record<string, unknown>, timeoutMs = 3000) {
+        function request(message: Record<string, unknown>, timeoutMs = 3000, captured?: (value: Checkpoint) => void) {
           return new Promise<void>((resolve, reject) => {
             if (reply || currentStatus.blocked || port !== thisPort) { reject(new Error("Story is busy.")); return; }
             const timer = setTimeout(() => reply?.(false), timeoutMs);
-            reply = (ok, message) => {
+            reply = (ok, message, checkpoint) => {
               clearTimeout(timer); reply = undefined;
+              if (ok && captured) {
+                try { captured(parseCheckpoint(checkpoint!)); } catch (error) { reject(error); return; }
+              }
               if (ok) resolve(); else reject(new Error(message || "The story changed or did not answer. Try the current action or open Twine."));
             };
             thisPort.postMessage({ ...message, epoch, requestId: ++requestId });
           });
         }
         importNative.current = file => request({ type: "import-native-save", file }, 30000);
+        capture.current = () => new Promise((resolve, reject) => {
+          request({ type: "capture-slot" }, 10000, resolve).catch(reject);
+        });
         command.current = (snapshot, response) => request({ type: "story-action", revision: snapshot.revision,
             id: response.kind === "single-choice" ? response.optionId : response.interactionId,
             value: response.kind === "text-input" ? response.value : undefined });
@@ -179,14 +189,15 @@ export function PublishedStory({
             return;
           }
           if (data?.epoch === epoch && data.type === "action-result") {
-            if (data.requestId === requestId) reply?.(data.accepted === true, typeof data.error === "string" ? data.error.slice(0, 256) : undefined);
+            if (data.requestId === requestId) reply?.(data.accepted === true, typeof data.error === "string" ? data.error.slice(0, 256) : undefined, data.checkpoint);
             return;
           }
           writer.receive(data);
         };
         thisPort.onmessageerror = () => { writer.dispose(); changed({ saving: false, retryable: false, blocked: true, error: "Story message could not be decoded." }); };
         const { html, assets } = storyBlobs(source);
-        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, engine, theme: themeRef.current, actions: true, html, assets: assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
+        frame?.contentWindow?.postMessage({ v: PROTOCOL_VERSION, epoch, engine, runtime: restoreRuntime.current, theme: themeRef.current, actions: true, html, assets: assets ?? [], entryPath: source.entryPath, ...saved.snapshot }, origin, [channel.port2]);
+        restoreRuntime.current = undefined;
       };
       window.addEventListener("message", connect);
       frame.src = url; mount.current?.appendChild(frame); startTimeout();
@@ -205,12 +216,13 @@ export function PublishedStory({
     };
   }, [library, bookId, generation, allowConcurrent, actions, engine]);
 
-  async function replaceStored(snapshot: Snapshot, expected: string | null) {
+  async function replaceStored(snapshot: Snapshot, expected?: string | null) {
     if (!sourceHash) throw new Error("Story source is missing.");
     const writer = session.current;
     await writer?.suspend();
     try {
-      await library.replacePublishedStorage(bookId, { sourceHash, expected, revision: crypto.randomUUID(), snapshot });
+      if (expected === undefined && !writer) throw new Error("Story session closed.");
+      await library.replacePublishedStorage(bookId, { sourceHash, expected: expected === undefined ? writer!.revision() : expected, revision: crypto.randomUUID(), snapshot });
       // Stop the old producer before the next effect starts. A queued old-port
       // message can never overwrite the explicitly imported replacement.
       writer?.dispose(); if (session.current === writer) session.current = undefined;
@@ -228,6 +240,13 @@ export function PublishedStory({
     <header className="story-toolbar story-tools story-glass"><button onClick={() => back.current()}>Library</button>{" "}
       {settingsButton}
       {wordstreamVisible && speechStatus}
+      {connected && <SaveManager key={generation} bookId={bookId} library={library} disabled={status.blocked || leaving}
+        turn={passage?.sidebar === "open" || passage?.publishedScreen ? undefined : passage?.name || passage?.turn}
+        capture={() => capture.current!()} load={async slot => {
+          await replaceStored(slot.snapshot);
+          restoreRuntime.current = slot.runtime;
+          setGeneration(value => value + 1);
+        }} />}
       {connected && <button aria-pressed={debugOpen} disabled={status.blocked || leaving} onClick={() => toggleDebug.current?.(!debugOpen)}>Story debugger</button>}{" "}
       {connected && !debugOpen && !passage?.publishedScreen && <button onClick={() => setReading(value => !value)}>{reading ? "Open Twine" : "Read as wordstream"}</button>}{" "}
       {connected && wordstreamVisible && Boolean(passage?.controls.length) && <button aria-haspopup="dialog"

@@ -4,6 +4,7 @@
 // depend on this interface, so storage can be swapped without touching them.
 
 import type { WordStream, Word, ChapterEntry } from "../epub/types";
+import type { StorySlot } from "./story-slots";
 import type { InteractionRecord, ReaderInteraction } from "../interactions/types";
 import type { HtmlPresentation } from "../presentation/types";
 import type { EngineTrigger } from "../engine-events/types";
@@ -127,6 +128,8 @@ export interface Db {
   ): Promise<WordStream>;
 
   // ---- Published Twine saves (optional for non-browser/test adapters) ----
+  storySlots?(bookId: string, special?: "auto" | "quick" | "recovery"): Promise<StorySlot[]>;
+  writeSlot?(slot: StorySlot, expected: string | null): Promise<void>;
   loadPublishedStorage?(bookId: string, sourceHash: string): Promise<import("../ingestion/sugarcube/storage-protocol").LoadedPublished>;
   commitPublishedStorage?(bookId: string, batch: import("../ingestion/sugarcube/storage-protocol").PublishedCommit): Promise<void>;
   getPublishedStorageUsage?(): Promise<import("./published-storage").PublishedStorageUsage>;

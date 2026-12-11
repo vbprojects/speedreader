@@ -3,6 +3,7 @@ import test from "node:test";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { IndexedDb } from "../db/indexeddb";
 import type { Book } from "../db/types";
+import { makeSlot, nextAuto, parseSlot } from "../db/story-slots";
 import { IngestionEngine } from "../ingestion";
 import type { Snapshot } from "../ingestion/sugarcube/storage-protocol";
 import { LibraryStore } from "../library/store";
@@ -143,6 +144,60 @@ test("legacy encrypted saves migrate, then a replay of the legacy blob is reject
   repo.replay(path, 0);
   assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Rollback blocked");
   assert.equal((await a.db.getReaderState(book.id))?.position, 12);
+});
+
+test("slots rotate, reject stale writes and disappear with the story", async () => {
+  const deviceOne = await device(new IDBFactory());
+  const checkpoint = { passage: "Garden", snapshot: { local: [], session: [] } };
+  for (let turn = 0; turn < 6; turn++) {
+    const slots = await deviceOne.library.storySlots(book.id);
+    const id = nextAuto(slots);
+    const slot = makeSlot(book.id, checkpoint, "Autosave", "", id);
+    slot.savedAt = turn + 1;
+    await deviceOne.library.writeSlot(slot, slots.find(entry => entry.id === id)?.revision ?? null);
+    await assert.rejects(deviceOne.library.writeSlot(slot, null), /changed/);
+    assert.throws(() => parseSlot(slot, "another"), /different story/);
+  }
+  const saved = await deviceOne.library.storySlots(book.id);
+  assert.equal(saved.length, 5);
+  assert.equal(Math.min(...saved.map(slot => slot.savedAt)), 2);
+  await deviceOne.db.deleteBookCascade(book.id);
+  assert.deepEqual(await deviceOne.library.storySlots(book.id), []);
+});
+
+test("two devices merge independent slots, keep both branches and sync deletion", async () => {
+  const story: Book = { ...book, id: "slot-story", format: "sugarcube-2-runtime" };
+  const repo = new MemoryRepository();
+  const first = await device(new IDBFactory());
+  const second = await device(new IDBFactory());
+  for (const client of [first, second]) await client.db.addBook(story);
+  const vault = await openVault(repo, "a long test passphrase");
+  const checkpoint = { passage: "Garden", runtime: "state", snapshot: { local: [], session: [] } };
+  const original = makeSlot(story.id, checkpoint, "Branch");
+  await first.library.writeSlot(original, null);
+  await second.library.writeSlot(makeSlot(story.id, checkpoint, "Independent"), null);
+  const sync = (client: typeof first) => syncBook(repo, vault, client.library, story, client.baseline);
+  await sync(first);
+  await sync(second);
+  await sync(first);
+  assert.equal((await first.library.storySlots(story.id)).length, 2);
+  for (const [client, name] of [[first, "Cloud"], [second, "Local"]] as const) {
+    await client.library.writeSlot(makeSlot(story.id, checkpoint, name, "", original.id), original.revision);
+  }
+  await sync(first);
+  await syncBook(repo, vault, second.library, story, second.baseline, (reason, slot) => {
+    assert.equal(reason, "conflict");
+    assert.equal(slot, "Local");
+    return "both";
+  });
+  await sync(first);
+  const merged = await first.library.storySlots(story.id);
+  assert.deepEqual(merged.map(slot => slot.name).sort(), ["Cloud", "Independent", "Local (local)"]);
+  const removed = merged[0];
+  await first.library.writeSlot({ ...removed, deleted: true, revision: crypto.randomUUID() }, removed.revision);
+  await sync(first);
+  await sync(second);
+  assert.equal((await second.library.storySlots(story.id)).filter(slot => !slot.deleted).length, 2);
 });
 
 test("published story storage rejects replay without replacing the newer snapshot", async () => {

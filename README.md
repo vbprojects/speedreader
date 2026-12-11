@@ -12,6 +12,12 @@ Use **Read a sample**, **Paste text**, **Import file**, or **Find books** to beg
 
 ### Twine stories and passage actions
 
+In a published story or its wordstream, open **Save manager**. Enter a name and optional notes, then choose **New save**. Manual slots support overwrite, rename, duplicate, export, and delete. The number of slots depends on available browser storage. Duplicate an automatic checkpoint to keep it as a manual slot.
+
+**Quicksave** replaces the quick slot. **Quickload** restores it. Passage changes rotate through five autosaves. Loading a slot first saves your current session as **Before last load**, then reopens the story with the selected snapshot, including the story’s own storage. Each engine restores through its available save or history APIs. Passage scripts may run again, and transient interface state depends on the story.
+
+Use **Export** and **Import save** to copy individual slots between devices with the same story release. Exported JSON contains readable game data. Git sync encrypts each slot independently, including changes to names, notes, and deletions. For conflicting edits, **Keep both** stores a local copy in a new slot and uses the cloud version for the original. **Skip this slot** leaves the conflict for later.
+
 Speedreader recognizes SugarCube, Harlowe, Chapbook, Snowman, and classic Twine 1 Sugarcane and Jonah publications. Import the published HTML, a ZIP release, or an HTML folder with companion assets. Twine imports have no app-imposed size or file-count limit. Available browser memory and storage determine how large a story you can open. In **Find books**, the **Twine story** filter shows the IFDB catalog.
 
 **Read as wordstream** follows the current passage as the author's engine renders it. At the end of the passage, choose a link or answer a prompt. Open **Actions** at any time to follow a branch, edit a field, toggle an option, or reveal content. The reader supports multiline answers, numeric and range fields, multiple selections, and Harlowe click, hover, and double-click links. Use **Open Twine** for custom widgets or to switch to the published interface mid-passage.
@@ -28,7 +34,7 @@ To force a function’s return value, select its name under **Function calls in 
 
 When a story opens a custom dialog or save overlay, the wordstream displays the published interface so you can use its buttons and file picker. Closing it resumes the wordstream. For a SugarCube 2 `.save` file, open **Save storage and recovery** and choose **Import Twine save**. The same import control accepts Chapbook files from stories that include the SaveSystem loader. For other story-specific files, use the author’s load screen.
 
-To move published progress to another Speedreader client, choose **Export this session** or **Export saved data** on the original client. Open the same story release on the destination, choose **Transfer a Speedreader save**, import the JSON backup, and confirm **Replace published saves**. Progress and slots are restored together.
+To move published progress to another Speedreader client, choose **Export this session** or **Export saved data** on the original client. Open the same story release on the destination, choose **Transfer a Speedreader save**, import the JSON backup, and confirm **Replace published saves**. This restores published storage, including native saves. Speedreader’s named slots transfer separately through **Save manager** or Git sync.
 
 **Read with native actions** is available for declarative SugarCube passages. It supports links, variables, `StoryInit`, assignments, conditionals, buttons, textboxes, numberboxes, textareas, and reveals including `linkprepend`. Native mode keeps a separate checkpoint.
 

@@ -349,6 +349,14 @@ export class LibraryStore {
     if (!state) throw new Error("The story was reset or removed. Reopen it from the library.");
   }
 
+  async storySlots(bookId: string, special?: "auto" | "quick" | "recovery") {
+    if (!this.db.storySlots) throw new Error("Story slots unavailable.");
+    return this.db.storySlots(bookId, special);
+  }
+  async writeSlot(slot: import("../db/story-slots").StorySlot, expected: string | null) {
+    if (!this.db.writeSlot) throw new Error("Story slots unavailable.");
+    return this.db.writeSlot(slot, expected);
+  }
   async loadPublishedStorage(bookId: string, sourceHash: string) {
     if (!this.db.loadPublishedStorage) throw new Error("Published storage is unavailable on this backend.");
     return this.db.loadPublishedStorage(bookId, sourceHash);

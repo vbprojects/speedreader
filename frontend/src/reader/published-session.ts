@@ -118,6 +118,7 @@ export function createPublishedSession(options: PublishedSessionOptions) {
   }
   return {
     receive,
+    revision() { return latest.revision; },
     flush() { send({ type: "flush" }); },
     retry() { flush(); },
     drain() {

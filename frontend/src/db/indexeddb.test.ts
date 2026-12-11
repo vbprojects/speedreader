@@ -37,10 +37,10 @@ test("version two upgrade preserves books and adds originals, selections, blocks
   assert.deepEqual(await new IndexedDb().getInteractiveSource("story"), story);
   assert.deepEqual(await db.getPublishedStorageUsage(), { usedBytes: 0, limitBytes: PUBLISHED_BUDGET_BYTES, unaccountedStories: 0 });
   const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("speedreader", 4);
+    const request = indexedDB.open("speedreader", 5);
     request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
   });
-  assert.equal(upgraded.version, 4);
+  assert.equal(upgraded.version, 5);
   for (const name of ["publishedStorage", "publishedUsage", "publishedBudget"]) assert.equal(upgraded.objectStoreNames.contains(name), true);
   upgraded.close();
   const file = { bookId: "test", name: "test.epub", extension: "epub", data: new Uint8Array([1,2,3]).buffer };

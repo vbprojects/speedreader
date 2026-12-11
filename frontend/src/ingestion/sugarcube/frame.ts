@@ -49,6 +49,7 @@ import type { TwineEngine } from "../twine-formats";
     actions?: boolean;
     engine?: TwineEngine;
     theme?: Theme;
+    runtime?: string;
   }
 
   async function boot(event: MessageEvent<Launch>) {
@@ -158,8 +159,7 @@ import type { TwineEngine } from "../twine-formats";
         if (engine && passage) { event.preventDefault(); engine.play(passage); }
       });
       // Harlowe exposes Engine and State to story scripts inside its closure.
-      // Capture only passage navigation in this frame while the engine starts.
-      let harlowe: { enter: (name: string) => void; current: () => string; render?(name: string, original?: string, replacement?: string): void | (() => void); variable?(name: string): unknown } | undefined;
+      let harlowe: { capture(): string; restore(value: string): void; enter: (name: string) => void; current: () => string; render?(name: string, original?: string, replacement?: string): void | (() => void); variable?(name: string): unknown } | undefined;
       if (engine === "Harlowe" && launch.actions) {
         document.addEventListener("speedreader:harlowe-ready", event => {
           harlowe = (event as CustomEvent<typeof harlowe>).detail;
@@ -168,6 +168,8 @@ import type { TwineEngine } from "../twine-formats";
           'if (typeof Engine !== "undefined" && typeof Engine.goToPassage === "function" && typeof State !== "undefined") {' +
           'document.dispatchEvent(new CustomEvent("speedreader:harlowe-ready", { detail: {' +
           'enter: function(name) { Engine.goToPassage(name); }, current: function() { return State.passage; },' +
+          'capture: function() { var data = State.serialise(false); return data.pastAndPresent || data; },' +
+          'restore: function(data) { State.deserialise(data); Engine.showPassage(State.passage, false); },' +
           'variable: function(name) { return name[0] === "$" ? State.variables[name.slice(1)] : undefined; },' +
           'render: typeof Passages !== "undefined" && typeof Passages.get === "function" && typeof Engine.showPassage === "function" ? function(name, original, replacement) {' +
           'if (name !== State.passage) throw Error("The active passage changed.");' +
@@ -178,6 +180,9 @@ import type { TwineEngine } from "../twine-formats";
           'try { p.set("source", replacement); clear(); Engine.showPassage(name); return restore; } catch(e) { restore(); throw e; }' +
           '} : undefined' +
           '} })); }<' + '/script>';
+      }
+      if (launch.runtime && (engine === "Sugarcane" || engine === "Jonah" || engine === "Snowman")) {
+        location.hash = launch.runtime;
       }
       document.write(html);
       document.close();
@@ -190,10 +195,10 @@ import type { TwineEngine } from "../twine-formats";
       let current: storyActions.PassageSnapshot | undefined;
       const globals = window as Window & {
         passage?: { name?: string };
-        engine?: { state?: { get(key: string): unknown } };
+        engine?: { state?: { get(key: string): unknown; saveToStorage?(): void } };
         go?: (name: string) => void;
-        story?: { show(name: string): void };
-        state?: { display(name: string): void; history?: { passage?: { title?: string } }[] };
+        story?: { show(name: string): void; saveHash?(): string };
+        state?: { save?(): string; display(name: string): void; history?: { passage?: { title?: string } }[] };
       };
       function enterPassage() {
         switch (engine) {
@@ -315,6 +320,15 @@ import type { TwineEngine } from "../twine-formats";
       }
       if (launch.actions === true) {
         const act = storyActions.installStoryActions(document, snapshot => {
+          if (engine === "Harlowe" && launch.runtime && harlowe && snapshot.text) {
+            const value = launch.runtime;
+            launch.runtime = undefined;
+            try { harlowe.restore(value); }
+            catch (error) {
+              port.postMessage(storageProtocol.envelope(launch.epoch, { type: "error", message: String(error).slice(0, 512) }));
+            }
+            return;
+          }
           current = snapshot;
           if (engine !== "SugarCube" && (snapshot.controls.length || snapshot.text)) announceStart();
           if (!game()?.State && snapshot.sidebar !== "open") trackPassage();
@@ -323,6 +337,38 @@ import type { TwineEngine } from "../twine-formats";
         }, engine);
         port.addEventListener("message", async ({ data }) => {
           if (data?.epoch !== launch.epoch) return;
+          if (data.type === "capture-slot") {
+            try {
+              finishAction();
+              let runtime: string | undefined;
+              switch (engine) {
+                case "SugarCube": {
+                  const legacy = game()?.state;
+                  const index = legacy?.active.sidx;
+                  runtime = legacy ? JSON.stringify(legacy.marshal(index === undefined ? undefined : index + 1))
+                    : game()?.Save?.base64?.save({ speedreaderVariables: game()?.State?.variables }) ?? actionJournal.nativeCheckpoint(game());
+                  break;
+                }
+                case "Harlowe": runtime = harlowe?.capture(); break;
+                case "Snowman": runtime = globals.story?.saveHash?.(); break;
+                case "Chapbook": globals.engine?.state?.saveToStorage?.(); break;
+                case "Sugarcane": case "Jonah": runtime = globals.state?.save?.(); break;
+              }
+              const snapshot = bridge.snapshot();
+              if (engine === "Harlowe" && runtime && typeof runtime === "string") {
+                const session = snapshot.session.find(entry => entry[0] === "Saved Session");
+                if (session) { session[1] = runtime; runtime = undefined; }
+              }
+              if (!runtime && !snapshot.session.length && !snapshot.local.some(([key]) => !key.startsWith(actionJournal.PREFIX))) {
+                throw new Error("This story has no restorable state yet.");
+              }
+              port.postMessage({ epoch: launch.epoch, type: "action-result", requestId: data.requestId, accepted: true,
+                checkpoint: { passage: passage(), runtime, snapshot } });
+            } catch (error) {
+              port.postMessage({ epoch: launch.epoch, type: "action-result", requestId: data.requestId, accepted: false, error: String(error) });
+            }
+            return;
+          }
           if (data.type === "import-native-save") {
             try {
               const before = passage();
@@ -390,9 +436,37 @@ import type { TwineEngine } from "../twine-formats";
         else window.addEventListener("load", announceStart, { once: true });
         return;
       }
-      const startup = window.setInterval(() => {
+      const startup = window.setInterval(async () => {
+        const api = game()?.Engine;
+        if (launch.runtime && !game()?.state && (!api || (api.States && api.state === api.States.Init))) return;
         if (game()) {
           clearInterval(startup);
+          if (launch.runtime) {
+            try {
+              const save = game()?.Save;
+              const legacy = game()?.state;
+              if (legacy) {
+                legacy.unmarshal(JSON.parse(launch.runtime));
+                legacy.display(legacy.setActiveState(legacy.top).title, null, "replace");
+              } else if (save?.base64?.load) {
+                const metadata = await save.base64.load(launch.runtime) as { speedreaderVariables?: Record<string, unknown> } | undefined;
+                game()?.Engine?.show();
+                const variables = game()?.State?.variables;
+                const saved = metadata?.speedreaderVariables;
+                if (variables && saved && typeof saved === "object") {
+                  for (const key of Object.keys(variables)) if (!Object.prototype.hasOwnProperty.call(saved, key)) delete variables[key];
+                  for (const [key, value] of Object.entries(saved)) {
+                    Object.defineProperty(variables, key, { value, configurable: true, enumerable: true, writable: true });
+                  }
+                }
+              } else if (!save?.deserialize || save.deserialize(launch.runtime) === null) {
+                throw new Error("The story rejected this checkpoint.");
+              }
+            } catch (error) {
+              port.postMessage(storageProtocol.envelope(launch.epoch, { type: "error", message: String(error).slice(0, 512) }));
+              return;
+            }
+          }
           // Reloading a written srcdoc is browser-dependent. Restart the trusted
           // host after SugarCube resets its session, retaining its named slots.
           const runtime = window as Window & { jQuery?: (doc: Document) => { on(name: string, fn: () => void): void } };
