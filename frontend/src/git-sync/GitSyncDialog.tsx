@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { requestKeyFrom, type CredentialVault } from "../ingestion/openai-compatible/credential-vault";
+import type { CredentialVault } from "../ingestion/openai-compatible/credential-vault";
 import type { LibraryStore } from "../library/store";
 import type { Book } from "../db/types";
 import { repositoryUrl, SaveRepository } from "./repository";
 import { openVault } from "./crypto";
-import { supportsBook, syncBook } from "./sync";
+import { supportsBook, syncBook, type ConflictChoice, type ConflictReason } from "./sync";
 
 const credentialId = "git-sync:repository";
 
@@ -19,6 +19,11 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
   const [results, setResults] = useState<string[]>([]);
+  const [conflict, setConflict] = useState<{
+    title: string; reason: ConflictReason; choose: (choice: ConflictChoice) => void;
+  } | null>(null);
+  const session = useRef<Awaited<ReturnType<CredentialVault["openSession"]>> | null>(null);
+  const pending = useRef<((choice: ConflictChoice) => void) | null>(null);
   useEffect(() => {
     dialog.current?.showModal();
     let active = true;
@@ -26,31 +31,46 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
       if (active && record) { setSaved(record.baseUrl); setUrl(record.baseUrl); }
     }).catch(() => { if (active) setMessage("Could not read the saved credential."); })
       .finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      session.current?.close();
+      pending.current?.("skip");
+    };
   }, [credentials]);
 
   async function sync() {
+    if (busy) return;
     setBusy(true); setMessage(""); setResults([]);
     try {
       const address = repositoryUrl(url);
-      if (tokenInput.current?.value.trim()) {
-        await credentials.save(credentialId, { baseUrl: address, apiKey: tokenInput.current.value.trim() });
-        setSaved(address); if (tokenInput.current) tokenInput.current.value = "";
-      } else if ((await credentials.metadata(credentialId))?.legacy) {
-        await credentials.unlock(credentialId, password);
-      }
-      const repo = new SaveRepository(address, requestKeyFrom(credentials, credentialId));
+      session.current = await credentials.openSession(credentialId, address, {
+        token: tokenInput.current?.value.trim(), passphrase: password,
+      });
+      if (!dialog.current) return;
+      setSaved(address);
+      if (tokenInput.current) tokenInput.current.value = "";
+      const repo = new SaveRepository(address, session.current.requestKey);
       const vault = await openVault(repo, password);
       for (const book of books.filter(supportsBook)) {
         const result = await syncBook(repo, vault, library, book, localStorage, reason =>
-          window.confirm(reason === "rollback"
-            ? `The repository save for “${book.title}” is older than this device’s last sync. Upload this device’s current save as a new revision? Cancel to protect the local save.`
-            : `“${book.title}” has conflicting versions. Upload this device’s save? The previous remote save stays in Git history. Cancel to keep both as they are.`));
+          new Promise<ConflictChoice>(resolve => {
+            if (!dialog.current) return resolve("skip");
+            pending.current = resolve;
+            setConflict({ title: book.title, reason, choose: choice => {
+              pending.current = null;
+              setConflict(null);
+              resolve(choice);
+            } });
+          }));
         setResults(previous => [...previous, book.title + " — " + result]);
       }
       setMessage("Sync finished.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Git sync failed."); }
-    finally { await refresh(); setBusy(false); }
+    finally {
+      session.current?.close();
+      session.current = null;
+      try { await refresh(); } finally { setBusy(false); }
+    }
   }
 
   return <dialog ref={dialog} aria-labelledby="git-sync-title" onCancel={e => { if (busy) e.preventDefault(); else onClose(); }}>
@@ -73,7 +93,18 @@ export function GitSyncDialog({ books, library, credentials, onClose, refresh }:
         }}>Forget device token</button>}{" "}
         <button type="button" onClick={onClose}>Close</button>
       </fieldset>
-      <p role="status">{busy ? "Working…" : message}</p>
+      {conflict && <fieldset>
+        <legend>Save conflict for “{conflict.title}”</legend>
+        <p role="alert">{conflict.reason === "rollback"
+          ? "The cloud revision failed the rollback check. Upload this device’s save as a new revision or skip this book."
+          : conflict.reason === "missing"
+            ? "The cloud save is missing. Upload this device’s save or skip this book."
+            : "Using the cloud save replaces this device’s progress. Using the local save uploads it as a new cloud revision."}</p>
+        {conflict.reason === "conflict" && <button type="button" onClick={() => conflict.choose("cloud")}>Use cloud save</button>}{" "}
+        <button type="button" onClick={() => conflict.choose("local")}>Use local save</button>{" "}
+        <button type="button" onClick={() => conflict.choose("skip")}>Skip this book</button>
+      </fieldset>}
+      <p role="status">{busy ? conflict ? "" : "Working…" : message}</p>
       <ul>{results.map((line, i) => <li key={i}>{line}</li>)}</ul>
     </form>
   </dialog>;

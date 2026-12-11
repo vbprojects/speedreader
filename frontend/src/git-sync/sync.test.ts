@@ -104,18 +104,28 @@ test("two devices accept newer saves but reject replayed encrypted history", asy
   assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Uploaded");
   assert.equal(await syncBook(repo, vault, b.library, book, b.baseline), "Conflict — kept both versions");
   assert.equal((await b.db.getReaderState(book.id))?.position, 30);
-  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline, () => true), "Uploaded");
+  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline, () => "local"), "Uploaded");
   assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Downloaded");
   assert.equal((await a.db.getReaderState(book.id))?.position, 30);
 
+  await a.db.patchReaderState(book.id, { position: 55 });
+  await b.db.patchReaderState(book.id, { position: 60 });
+  await syncBook(repo, vault, b.library, book, b.baseline);
+  const versions = repo.versions(path);
+  assert.equal(await syncBook(repo, vault, a.library, book, a.baseline, async () => "cloud" as const), "Downloaded");
+  assert.equal((await a.db.getReaderState(book.id))?.position, 60);
+  assert.equal(await syncBook(repo, vault, a.library, book, a.baseline), "Up to date");
+  assert.equal(repo.versions(path), versions);
+
   repo.replay(path, 0);
   assert.equal(await syncBook(repo, vault, b.library, book, b.baseline), "Rollback blocked");
-  assert.equal((await b.db.getReaderState(book.id))?.position, 30);
+  assert.equal(await syncBook(repo, vault, b.library, book, b.baseline, () => "cloud"), "Rollback blocked");
+  assert.equal((await b.db.getReaderState(book.id))?.position, 60);
   assert.equal(await syncBook(repo, vault, b.library, book, b.baseline, reason => {
     assert.equal(reason, "rollback");
-    return true;
+    return "local";
   }), "Uploaded");
-  assert.equal(JSON.parse(await vault.open(path, (await repo.read(path))!.bytes)).value, "30");
+  assert.equal(JSON.parse(await vault.open(path, (await repo.read(path))!.bytes)).value, "60");
 });
 
 test("legacy encrypted saves migrate, then a replay of the legacy blob is rejected", async () => {
@@ -159,7 +169,11 @@ test("published story storage rejects replay without replacing the newer snapsho
   await a.db.replacePublishedStorage(story.id, { sourceHash: story.id, expected: "first",
     revision: "second", snapshot: snapshot("second") });
   assert.equal(await syncBook(repo, vault, a.library, story, a.baseline), "Uploaded");
-  assert.equal(await syncBook(repo, vault, b.library, story, b.baseline), "Downloaded");
+  const current = await b.db.loadPublishedStorage(story.id, story.id);
+  await b.db.replacePublishedStorage(story.id, { sourceHash: story.id, expected: current.revision,
+    revision: "local", snapshot: snapshot("local") });
+  assert.equal(await syncBook(repo, vault, b.library, story, b.baseline), "Conflict — kept both versions");
+  assert.equal(await syncBook(repo, vault, b.library, story, b.baseline, () => "cloud"), "Downloaded");
   repo.replay(path, 0);
   assert.equal(await syncBook(repo, vault, b.library, story, b.baseline), "Rollback blocked");
   assert.deepEqual((await b.db.loadPublishedStorage(story.id, story.id)).snapshot, snapshot("second"));

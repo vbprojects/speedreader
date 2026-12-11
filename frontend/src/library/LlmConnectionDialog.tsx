@@ -103,7 +103,7 @@ export function LlmConnectionDialog({
           if (!remember) await destination.save(LLM_CREDENTIAL_ID, { ...unlocked, model: selectedModel });
         }
       }
-      const chat = await destination.openChat(LLM_CREDENTIAL_ID, endpoint);
+      const chat = await destination.openSession(LLM_CREDENTIAL_ID, endpoint);
       if (!remember && saved) await vault.delete(LLM_CREDENTIAL_ID);
       if (keyInput.current) keyInput.current.value = ""; setPassphrase("");
       onConnect({ baseUrl: endpoint, model: selectedModel, ...chat });

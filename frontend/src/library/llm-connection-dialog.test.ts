@@ -8,7 +8,7 @@ import { LlmConnectionDialog } from "./LlmConnectionDialog";
 const unusedVault: CredentialVault = {
   metadata: async () => null,
   save: async () => undefined,
-  openChat: async () => { throw new Error("unused"); },
+  openSession: async () => { throw new Error("unused"); },
   unlock: async () => { throw new Error("unused"); },
   delete: async () => undefined,
 };

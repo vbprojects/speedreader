@@ -39,13 +39,13 @@ export interface CredentialRecordStore {
   delete(id: string): Promise<void>;
 }
 
-interface ChatUnlock {
+interface CredentialSession {
   requestKey(destination: string): Promise<string>;
   close(): void;
 }
 
 export interface CredentialVault {
-  openChat(id: string, destination: string): Promise<ChatUnlock>;
+  openSession(id: string, destination: string, options?: { token?: string; passphrase?: string }): Promise<CredentialSession>;
   metadata(id: string): Promise<CredentialMetadata | null>;
   save(id: string, connection: VaultCredential): Promise<void>;
   unlock(id: string, passphrase?: string): Promise<VaultCredential>;
@@ -250,7 +250,7 @@ export class EncryptedCredentialVault implements CredentialVault {
       key,
       plaintext,
     ).finally(() => plaintext.fill(0));
-    await this.store.put({
+    const record: EncryptedCredentialRecord = {
       ...recordBase,
       salt: bytesToBase64(salt),
       iv: bytesToBase64(iv),
@@ -259,21 +259,36 @@ export class EncryptedCredentialVault implements CredentialVault {
       cipher: { name: "AES-GCM", length: 256 },
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
-    }, existing?.ciphertext ?? null);
+    };
+    await this.store.put(record, existing?.ciphertext ?? null);
+    return { record, key };
   }
 
-  async openChat(id: string, destination: string): Promise<ChatUnlock> {
+  async openSession(id: string, destination: string, options: { token?: string; passphrase?: string } = {}) {
     const record = await this.store.get(id);
-    if (!record || record.id !== id || record.baseUrl !== destination || record.schemaVersion !== 2) {
+    if (options.token) {
+      const saved = await this.write(id, { baseUrl: destination, apiKey: options.token }, record);
+      return this.session(saved.record, saved.key);
+    }
+    if (!record || record.id !== id || record.baseUrl !== destination) {
       throw new Error("Connect a passkey-protected API key for this endpoint.");
     }
     validateRecord(record);
-    let key: CryptoKey | undefined = (await this.obtainKey(id, base64ToBytes(record.salt, 16), record.credentialId)).key;
+    if (record.schemaVersion === 1) {
+      const connection = await this.decryptRecord(record, options.passphrase);
+      const saved = await this.write(id, connection, record);
+      return this.session(saved.record, saved.key);
+    }
+    const { key } = await this.obtainKey(id, base64ToBytes(record.salt, 16), record.credentialId);
+    return this.session(record, key);
+  }
+
+  private session(record: EncryptedCredentialRecord, key: CryptoKey | undefined): CredentialSession {
     return {
       requestKey: async url => {
-        if (!key || url !== destination) throw new Error("Reconnect this chat to use its API key.");
+        if (!key || url !== record.baseUrl) throw new Error("Reconnect to use this credential.");
         const token = await decryptApiKey(this.cryptoImpl.subtle, record, key);
-        if (!key) throw new Error("Chat closed.");
+        if (!key) throw new Error("Session closed.");
         return token;
       },
       close: () => { key = undefined; },
@@ -281,13 +296,19 @@ export class EncryptedCredentialVault implements CredentialVault {
   }
 
   async unlock(id: string, passphrase?: string): Promise<VaultCredential> {
-    if ((passphrase?.length ?? 0) > 1024) throw new Error("Unable to unlock the saved API key. Check the vault passphrase.");
     const record = await this.store.get(id);
     if (!record) throw new Error("No encrypted API key is saved on this device.");
     validateRecord(record);
     if (record.id !== id) throw new Error("Unexpected credential record.");
+    const connection = await this.decryptRecord(record, passphrase);
+    if (record.schemaVersion === 1) await this.write(id, connection, record);
+    return connection;
+  }
+
+  private async decryptRecord(record: EncryptedCredentialRecord, passphrase?: string) {
+    if ((passphrase?.length ?? 0) > 1024) throw new Error("Unable to unlock the saved API key. Check the vault passphrase.");
     if (record.schemaVersion === 1 && !passphrase) throw new Error("Unlock the legacy credential before use.");
-    const passkey = record.schemaVersion === 2 ? await this.obtainKey(id, base64ToBytes(record.salt, 16), record.credentialId) : undefined;
+    const passkey = record.schemaVersion === 2 ? await this.obtainKey(record.id, base64ToBytes(record.salt, 16), record.credentialId) : undefined;
     let connection: VaultCredential;
     try {
       const salt = base64ToBytes(record.salt, 16);
@@ -298,7 +319,6 @@ export class EncryptedCredentialVault implements CredentialVault {
     } catch {
       throw new Error("Unable to unlock the saved API key. Check your passkey or legacy passphrase.");
     }
-    if (record.schemaVersion === 1) await this.write(id, connection, record);
     return connection;
   }
 
@@ -318,12 +338,4 @@ export function sessionVault(): CredentialVault {
     },
     async delete(id) { records.delete(id); },
   });
-}
-
-export function requestKeyFrom(vault: CredentialVault, id: string) {
-  return async (destination: string) => {
-    const unlocked = await vault.unlock(id);
-    if (unlocked.baseUrl !== destination) throw new Error("Enter a credential for this endpoint.");
-    return unlocked.apiKey;
-  };
 }

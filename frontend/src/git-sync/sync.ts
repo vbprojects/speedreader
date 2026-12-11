@@ -16,6 +16,9 @@ async function digest(value: string) {
 
 type Baseline = { hash: string; sequence: number };
 type RemoteSave = { value: string; sequence: number };
+export type ConflictReason = "conflict" | "rollback" | "missing";
+export type ConflictChoice = "local" | "cloud" | "skip";
+type ResolveConflict = (reason: ConflictReason) => ConflictChoice | Promise<ConflictChoice>;
 const digestPattern = /^[A-Za-z0-9+/]{43}=$/;
 const rollbackError = () => new Error("Remote save is older than this device's last sync. Sync blocked to protect local progress.");
 
@@ -55,7 +58,7 @@ function validateValue(value: string, story: boolean) {
 
 export async function syncBook(repo: SaveRepository, vault: Awaited<ReturnType<typeof openVault>>, library: LibraryStore,
   book: Book, baselines: Pick<Storage, "getItem" | "setItem">,
-  resolveConflict: (reason: "conflict" | "rollback") => boolean = () => false) {
+  resolveConflict: ResolveConflict = () => "skip") {
   if (!supportsBook(book)) throw new Error("This format does not support save sync.");
   const path = await vault.path(book.id);
   // Serialize all tabs before reading the local high-water mark or changing saves.
@@ -68,7 +71,7 @@ export async function syncBook(repo: SaveRepository, vault: Awaited<ReturnType<t
 
 async function syncBookLocked(repo: SaveRepository, vault: Awaited<ReturnType<typeof openVault>>, library: LibraryStore,
   book: Book, baselines: Pick<Storage, "getItem" | "setItem">,
-  resolveConflict: (reason: "conflict" | "rollback") => boolean, path: string) {
+  resolveConflict: ResolveConflict, path: string) {
   const key = "speedreader.git-sync." + path;
   const base = readBaseline(baselines.getItem(key));
   const baseHash = base?.hash ?? null;
@@ -102,7 +105,7 @@ async function syncBookLocked(repo: SaveRepository, vault: Awaited<ReturnType<ty
   if (remote && base && (remote.sequence < base.sequence ||
       (remote.sequence === base.sequence && base.sequence > 0 && remoteHash !== base.hash))) {
     if (local === null) throw rollbackError();
-    if (!resolveConflict("rollback")) return "Rollback blocked";
+    if (await resolveConflict("rollback") !== "local") return "Rollback blocked";
     const sequence = base.sequence + 1;
     await upload(local, sequence, file!.sha);
     remember(sequence, fingerprint!);
@@ -121,7 +124,13 @@ async function syncBookLocked(repo: SaveRepository, vault: Awaited<ReturnType<ty
     remember(remote.sequence, remoteHash!);
     return "Up to date";
   }
-  if (remote && (local === null || fingerprint === baseHash)) {
+  let download = local === null || fingerprint === baseHash;
+  if (!(remote && download) && remoteHash !== baseHash) {
+    const choice = await resolveConflict(remote ? "conflict" : "missing");
+    if (choice === "cloud" && remote) download = true;
+    else if (choice !== "local") return "Conflict — kept both versions";
+  }
+  if (remote && download) {
     const value = validateValue(remote.value, story);
     const sequence = remote.sequence || 1;
     if (remote.sequence === 0) await upload(remote.value, sequence, file!.sha);
@@ -135,7 +144,6 @@ async function syncBookLocked(repo: SaveRepository, vault: Awaited<ReturnType<ty
     return "Downloaded";
   }
   if (local === null) throw new Error("Local save is missing.");
-  if (remoteHash !== baseHash && !resolveConflict("conflict")) return "Conflict — kept both versions";
   const sequence = Math.max(base?.sequence ?? 0, remote?.sequence ?? 0) + 1;
   await upload(local, sequence, file?.sha);
   remember(sequence, fingerprint!);
