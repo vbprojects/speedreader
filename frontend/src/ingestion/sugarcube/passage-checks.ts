@@ -49,8 +49,15 @@ export function assumeBranch(source: string, check: PassageCheck) {
 
 export function harloweChecks(source: string): PassageCheck[] {
   const checks: PassageCheck[] = [];
-  const tokens = /<!--[^]*?-->|(`+)[^]*?\1|\((if|unless)\s*:/gi;
+  const hooks: (Branch | undefined)[] = [];
+  let pending: { branch: Branch; end: number } | undefined;
+  const tokens = /<!--[^]*?-->|(`+)[^]*?\1|\((if|unless)\s*:|\[|\]/gi;
   for (let token; (token = tokens.exec(source));) {
+    if (token[0] === "[") {
+      const attached = pending && !source.slice(pending.end, token.index).trim();
+      hooks.push(attached ? pending!.branch : hooks[hooks.length - 1]);
+      pending = undefined;
+    } else if (token[0] === "]") hooks.pop();
     if (!token[2]) continue;
     const start = tokens.lastIndex;
     let depth = 1, quote = "", end = start;
@@ -59,15 +66,17 @@ export function harloweChecks(source: string): PassageCheck[] {
       if (quote) {
         if (c === "\\") end++;
         else if (c === quote) quote = "";
-      } else if (c === '"' || c === "'") quote = c;
+      } else if (c === '"' || (c === "'" && !(/[\w)\]]/.test(source[end - 1]) && /^'s\b/i.test(source.slice(end, end + 3))))) quote = c;
       else if (c === "(") depth++;
       else if (c === ")" && --depth === 0) break;
     }
     if (depth) break;
     const expression = source.slice(start, end);
     const refs = [...new Set(Array.from(expression.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|([$_]\w+)/g), m => m[1]).filter(Boolean))];
+    const branch = { parent: hooks[hooks.length - 1], edit: { start, end, text: token[2].toLowerCase() === "if" ? "true" : "false" } };
+    pending = { branch, end: end + 1 };
     checks.push({ expression: token[2] + ": " + expression.trim(), refs,
-      branch: { edit: { start, end, text: token[2].toLowerCase() === "if" ? "true" : "false" } } });
+      branch });
     tokens.lastIndex = end + 1;
   }
   return checks;

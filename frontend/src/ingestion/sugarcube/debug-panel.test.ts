@@ -99,3 +99,31 @@ test("the debugger can inspect and force a hidden branch independently of render
     deepEqual(journal, ["debug-force-passage/Vault"]);
   } finally { window.close(); }
 });
+
+test("nested property edits preserve object identity and reject a replaced parent", () => {
+  const { window } = new JSDOM("<body></body>");
+  window.HTMLDialogElement.prototype.showModal = function() { this.open = true; };
+  class Player {
+    wallet = { money: 5, coins: [1, 2] };
+    get expensive() { throw new Error("getter executed"); }
+  }
+  const player = new Player();
+  const panel = createDebugPanel(window.document, {
+    State: { variables: { player }, temporary: {}, passage: "Start", length: 1, size: 1 },
+    Story: { lookupWith: () => [] }, Engine: { play() {}, backward: () => false, forward: () => false },
+  }, () => undefined, () => false, (_kind, _label, act) => act(), () => {});
+  const q = <T extends HTMLElement>(id: string) => panel.host.shadowRoot!.querySelector<T>("#" + id)!;
+  const open = (key: string) => { q<HTMLSelectElement>("properties").value = key; q("step").click(); };
+  try {
+    panel.open();
+    open("wallet"); open("money");
+    q<HTMLTextAreaElement>("value").value = "17"; q("apply").click();
+    equal(player.wallet.money, 17); deepEqual(player.wallet.coins, [1, 2]);
+    player.wallet = { ...player.wallet };
+    q<HTMLTextAreaElement>("value").value = "90"; q("apply").click();
+    equal(player.wallet.money, 17);
+    q("up").click(); open("coins"); open("1");
+    q<HTMLTextAreaElement>("value").value = "20"; q("apply").click();
+    deepEqual(player.wallet.coins, [1, 20]);
+  } finally { window.close(); }
+});

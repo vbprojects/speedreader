@@ -11,7 +11,7 @@ interface DebugPanelOptions {
   palette: Record<string, string>;
   passages: () => Passage[];
   engine?: TwineEngine;
-  render?(name: string, original?: string, replacement?: string): void;
+  render?(name: string, original?: string, replacement?: string): void | (() => void);
   variable?(name: string): unknown;
   liveTargets?: () => string[];
   currentName?: () => string | undefined;
@@ -59,10 +59,11 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
   <nav aria-label="Passage history"><button id="back">Back</button> <button id="forward">Forward</button></nav>
   <section id="roll"><h3>Current screen</h3><p>Rendering again repeats passage effects and draws fresh random values. Previously stored rolls keep their values.</p><button id="reroll">Reroll current screen</button>
   <div id="condition-tools"><label>Passage conditions<select id="checks"></select></label><p id="checked"></p>
-  <button id="assume">Render with this branch selected</button><p>The assumption applies to this render. Story variables keep their values unless passage code changes them.</p></div></section>
+  <button id="assume">Render with this branch selected</button><button id="release">Clear forced condition</button><p id="forced"></p><p>The assumption stays active for this screen until cleared. Story variables keep their values unless passage code changes them.</p></div></section>
   <section id="state"><h3>Variables</h3><label>Search names or values<input type="search" id="query"></label>
   <label>Story and temporary variables<select id="variables"></select></label>
-  <label>Value (JSON)<textarea id="value" rows="3"></textarea></label><button id="apply">Apply value</button></section>
+  <p id="path"></p><div id="browse"><label>Object properties<select id="properties"></select></label><button id="step">Open property</button></div>
+  <button id="up">Parent object</button><label>Value (JSON)<textarea id="value" rows="3"></textarea></label><button id="apply">Apply value</button></section>
   <section><h3>Passages</h3><label>Search titles or passage text<input type="search" id="search"></label>
   <label>Matching passages<select id="passages"></select></label>
   <details><summary>Passage source</summary><pre></pre></details><button id="enter">Enter selected passage</button></section>
@@ -97,14 +98,48 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     const item = doc.createElement("option");
     item.value = value; item.textContent = text; select.append(item);
   }
-  function editSelection() {
+  const properties = element<HTMLSelectElement>("#properties");
+  let path: string[] = [], rootName = "", editedOwner: object | undefined;
+  function selectedProperty() {
     const name = variables.value;
-    const result = name ? inspectVariable(bag(name)[name.slice(1)]) : { text: "", editable: false };
+    let owner: object | undefined = bag(name);
+    let descriptor = Object.getOwnPropertyDescriptor(owner, name.slice(1));
+    let key = name.slice(1);
+    for (key of path) {
+      const parent = descriptor?.value;
+      owner = parent !== null && typeof parent === "object" ? parent : undefined;
+      descriptor = owner && Object.getOwnPropertyDescriptor(owner, key);
+    }
+    return { owner, key, descriptor };
+  }
+  function pathLabel() {
+    return variables.value + path.map(key => /^[$A-Z_][\w$]*$/i.test(key) ? "." + key : "[" + JSON.stringify(key) + "]").join("");
+  }
+  function editSelection() {
+    if (rootName !== variables.value) { path = []; rootName = variables.value; }
+    const { owner, descriptor } = selectedProperty();
+    editedOwner = owner;
+    const value: unknown = descriptor?.value;
+    const result = descriptor && "value" in descriptor ? inspectVariable(value) : { text: descriptor ? "(accessor)" : "", editable: false };
     editor.value = original = result.text;
     editedTurn = snapshot()?.turn ?? -1;
-    editor.readOnly = !result.editable;
-    element<HTMLButtonElement>("#apply").disabled = !result.editable;
+    editor.readOnly = !result.editable || !descriptor?.writable;
+    element<HTMLButtonElement>("#apply").disabled = editor.readOnly;
+    element("#path").textContent = pathLabel();
+    element("#up").hidden = !path.length;
+    properties.replaceChildren();
+    if (value !== null && typeof value === "object") {
+      for (const key of Object.getOwnPropertyNames(value).sort()) {
+        if (Array.isArray(value) && key === "length") continue;
+        option(properties, key, key || '""');
+      }
+    }
+    element("#browse").hidden = !properties.options.length;
   }
+  element("#step").onclick = () => {
+    if (properties.selectedIndex >= 0) { path.push(properties.value); editSelection(); }
+  };
+  element("#up").onclick = () => { path.pop(); editSelection(); };
   function listVariables() {
     if (!game) return;
     const keep = variables.value;
@@ -112,7 +147,7 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     variables.replaceChildren();
     for (const [prefix, values] of [["$", game.State.variables], ["_", game.State.temporary]] as const) {
       for (const key of Object.keys(values ?? {}).sort()) {
-        const name = prefix + key, { editable, text } = inspectVariable(values[key]);
+        const name = prefix + key, { editable, text } = inspectVariable(Object.getOwnPropertyDescriptor(values, key)?.value);
         if ((name + " " + text).toLowerCase().includes(query))
           option(variables, name, name + " = " + text.slice(0, 120) + (editable ? "" : " (read only)"));
       }
@@ -160,7 +195,10 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     try { status.textContent = ""; action(); }
     catch (error) { status.textContent = error instanceof Error ? error.message : String(error); }
   }
+  let forced: { name: string; expression: string; release(): void } | undefined;
+  function release() { forced?.release(); forced = undefined; }
   function refresh() {
+    if (forced && activeName() !== forced.name) release();
     if (!dialog.open) return;
     if (game) {
       element<HTMLButtonElement>("#back").disabled = game.State.length <= 1;
@@ -170,6 +208,8 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     if (lastActive !== name && name && !element<HTMLInputElement>("#search").value && catalog.has(name)) passages.value = name;
     lastActive = name;
     updateChecks(name);
+    element("#forced").textContent = forced ? "Forced: " + forced.expression : "";
+    element("#release").hidden = !forced;
     preview();
     element("#current").textContent = name ? "Outcomes in " + name : "Current outcomes";
     const list = element("#outcomes"), page = snapshot();
@@ -189,13 +229,13 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
     if (!list.childElementCount) list.textContent = "No selectable outcomes in the current view.";
   }
   element("#apply").onclick = () => attempt(() => {
-    const name = variables.value, key = name.slice(1), values = bag(name);
-    if (!name || !Object.prototype.hasOwnProperty.call(values, key) || editedTurn !== (snapshot()?.turn ?? -1) || inspectVariable(values[key]).text !== original) {
+    const name = pathLabel(), { owner, descriptor, key } = selectedProperty();
+    if (!name || !owner || owner !== editedOwner || !descriptor?.writable || editor.readOnly || editedTurn !== (snapshot()?.turn ?? -1) || inspectVariable(descriptor.value).text !== original) {
       listVariables(); throw new Error("The story changed. Review the current value and try again.");
     }
     const next: unknown = JSON.parse(editor.value);
     if (!jsonData(next)) throw new Error("Enter a finite JSON value.");
-    record("debug-variable", name, () => { values[key] = next; }, editor.value);
+    record("debug-variable", name, () => { Object.defineProperty(owner, key, { ...descriptor, value: next }); }, editor.value);
     listVariables(); refresh(); status.textContent = "Updated " + name + ".";
   });
   const checkSelect = element<HTMLSelectElement>("#checks");
@@ -237,25 +277,40 @@ export function createDebugPanel(doc: Document, game: DebugRuntime | undefined, 
   });
   element("#assume").onclick = () => attempt(() => {
     const name = activeName(), check = checks[checkSelect.selectedIndex], config = game?.Config?.passages;
-    if (check && name && name === lastActive && checkSource && options?.render) {
-      record("debug-condition", check.expression, () => options.render!(name, checkSource, assumeBranch(checkSource!, check)));
-      refresh(); status.textContent = "Rendered with the selected condition assumed."; return;
-    }
-    if (!check || !config || !game?.Engine.show || name !== lastActive) throw new Error("Review the current passage first.");
-    const prior = config.onProcess;
-    let applied = false;
-    const override: NonNullable<typeof prior> = passage => {
-      if (passage.title !== name || passage.text !== checkSource) return prior ? prior(passage) : passage.text;
-      applied = true;
-      const text = assumeBranch(passage.text, check);
-      return prior ? prior({ ...passage, text }) : text;
-    };
+    if (!check || !name || name !== lastActive || !checkSource) throw new Error("Review the current passage first.");
+    const source = checkSource, replacement = assumeBranch(source, check);
+    release();
     record("debug-condition", check.expression, () => {
-      config.onProcess = override;
-      try { game.Engine.show!(); } finally { if (config.onProcess === override) config.onProcess = prior; }
+      if (options?.render) {
+        const restore = options.render(name, source, replacement);
+        if (restore) forced = { name, expression: check.expression, release: restore };
+      } else {
+        if (!config || !game?.Engine.show) throw new Error("This engine cannot force this condition.");
+        const prior = config.onProcess;
+        let applied = false;
+        const override: NonNullable<typeof prior> = passage => {
+          if (passage.title !== name || activeName() !== name || passage.text !== source) return prior ? prior(passage) : passage.text;
+          applied = true;
+          return prior ? prior({ ...passage, text: replacement }) : replacement;
+        };
+        config.onProcess = override;
+        forced = { name, expression: check.expression, release() { if (config.onProcess === override) config.onProcess = prior; } };
+        try {
+          game.Engine.show();
+          if (!applied) throw new Error("The engine did not process the selected passage.");
+        } catch (error) { release(); throw error; }
+      }
     });
     listVariables(); refresh();
-    status.textContent = applied ? "Rendered with the selected branch." : "The engine did not process the selected passage.";
+  });
+  element("#release").onclick = () => attempt(() => {
+    const name = activeName();
+    if (!name || !forced) return;
+    record("debug-clear-condition", name, () => {
+      release();
+      if (options?.render) options.render(name); else game?.Engine.show?.();
+    });
+    listVariables(); refresh();
   });
   function navigateHistory(direction: "backward" | "forward") {
     attempt(() => {

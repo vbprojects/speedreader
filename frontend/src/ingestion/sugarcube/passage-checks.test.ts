@@ -22,3 +22,9 @@ test("Harlowe assumptions preserve hooks and balance calls in the condition", ()
   deepEqual(checks[0].refs, ["$flag"]);
   equal(assumeBranch(source, checks[0]), '(unless:false)[Hello]');
 });
+
+test("forcing a nested Harlowe hook also opens the outer gate", () => {
+  const source = "(if: $player's money > 10)[outer (unless: $blocked)[inner]]";
+  const checks = harloweChecks(source);
+  equal(assumeBranch(source, checks[1]), "(if:true)[outer (unless:false)[inner]]");
+});

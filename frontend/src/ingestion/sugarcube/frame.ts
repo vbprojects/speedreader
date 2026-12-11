@@ -159,7 +159,7 @@ import type { TwineEngine } from "../twine-formats";
       });
       // Harlowe exposes Engine and State to story scripts inside its closure.
       // Capture only passage navigation in this frame while the engine starts.
-      let harlowe: { enter: (name: string) => void; current: () => string; render?(name: string, original?: string, replacement?: string): void; variable?(name: string): unknown } | undefined;
+      let harlowe: { enter: (name: string) => void; current: () => string; render?(name: string, original?: string, replacement?: string): void | (() => void); variable?(name: string): unknown } | undefined;
       if (engine === "Harlowe" && launch.actions) {
         document.addEventListener("speedreader:harlowe-ready", event => {
           harlowe = (event as CustomEvent<typeof harlowe>).detail;
@@ -174,7 +174,8 @@ import type { TwineEngine } from "../twine-formats";
           'if (replacement === undefined) { Engine.showPassage(name); return; }' +
           'var p = Passages.get(name); if (!p || typeof p.set !== "function" || p.get("source") !== original) throw Error("Passage source has changed.");' +
           'function clear() { if (Passages.clearTreeCache) Passages.clearTreeCache(); }' +
-          'try { p.set("source", replacement); clear(); Engine.showPassage(name); } finally { p.set("source", original); clear(); }' +
+          'function restore() { if (p.get("source") === replacement) { p.set("source", original); clear(); } }' +
+          'try { p.set("source", replacement); clear(); Engine.showPassage(name); return restore; } catch(e) { restore(); throw e; }' +
           '} : undefined' +
           '} })); }<' + '/script>';
       }
